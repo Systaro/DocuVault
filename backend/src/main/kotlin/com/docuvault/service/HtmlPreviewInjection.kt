@@ -57,10 +57,18 @@ object HtmlPreviewInjection {
 
     /**
      * `<base>` makes a bare `#section` link resolve against the base URL instead
-     * of the current document, which navigates away rather than scrolling. Catch
-     * those clicks and scroll in place.
+     * of the current document, so clicking it loads the folder URL into the
+     * frame and the page turns blank. Every such click becomes a fragment
+     * change on the document itself, which is what the link does when the file
+     * is opened on its own: the browser scrolls to a matching id, and
+     * `hashchange` fires for pages that switch tabs or steps by hash and give
+     * their panels no id at all.
+     *
+     * Setting the hash it already has does not scroll again, so the target is
+     * scrolled to explicitly as well. `target` is read as an attribute because
+     * on an SVG link the property is an object, not a string.
      */
-    private val ANCHOR_FIX_SCRIPT = """<script>document.addEventListener('click',function(e){var a=e.target.closest('a[href^="#"]');if(!a)return;var id=a.getAttribute('href').substring(1);var t=document.getElementById(id)||document.querySelector('[name="'+id+'"]');if(t){e.preventDefault();t.scrollIntoView({behavior:'smooth'})}});</script>"""
+    private val ANCHOR_FIX_SCRIPT = """<script>document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;var t=a.getAttribute('target');if(t&&t!=='_self')return;e.preventDefault();var h=a.getAttribute('href');location.hash=h;var id=h.slice(1);try{id=decodeURIComponent(id)}catch(x){}var el=id&&(document.getElementById(id)||document.getElementsByName(id)[0]);if(el)el.scrollIntoView()});</script>"""
 
     /**
      * The comment bridge. Runs inside the previewed document, which may itself
