@@ -2,17 +2,17 @@ import { Component, Input, OnInit, OnChanges, OnDestroy, SimpleChanges, signal, 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink, RouterLinkActive, RouterOutlet, NavigationEnd } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink, RouterOutlet, NavigationEnd } from '@angular/router';
+import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import { PageTitleService } from '../../core/branding/page-title.service';
 import { Observable } from 'rxjs';
 import { LayoutComponent } from '../../shared/components/layout.component';
+import { SpaceContextComponent } from '../../shared/components/space-context.component';
 import { SpacesService, Space, SpaceMember } from '../../core/api/spaces.service';
 import { DocumentsService, FileNode, Document, MoveEvent, MoveProgress, TransferRequest, TransferResult } from '../../core/api/documents.service';
 import { ShareLinkDialogComponent } from '../../shared/components/share-link-dialog.component';
 import { SharedLinksService, SharedLink } from '../../core/api/shared-links.service';
-import { InboxService } from '../../core/api/inbox.service';
 import { AnnotationsService } from '../../core/api/annotations.service';
-import { CapabilitiesService } from '../../core/capabilities/capabilities.service';
 import { DisplayPrefsService } from '../../shared/services/display-prefs.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { StateExportService } from '../../shared/services/state-export.service';
@@ -32,7 +32,7 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
 @Component({
   selector: 'app-space',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, RouterLinkActive, RouterOutlet, LayoutComponent, ShareLinkDialogComponent, ExportStateDialogComponent, MoveItemDialogComponent, MoveProgressDialogComponent, SpaceRoutePipe],
+  imports: [CommonModule, FormsModule, OverlayModule, RouterLink, RouterOutlet, LayoutComponent, SpaceContextComponent, ShareLinkDialogComponent, ExportStateDialogComponent, MoveItemDialogComponent, MoveProgressDialogComponent, SpaceRoutePipe],
   template: `
     <app-layout>
       <button
@@ -54,8 +54,9 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
             }
             <!-- Sidebar -->
             <aside class="sidebar" [class.mobile-open]="mobileSidebarOpen()">
-              <div class="sidebar-header">
+              <app-space-context class="sidebar-context" [space]="spaceSignal()!">
                 <button
+                  contextStart
                   type="button"
                   class="menu-toggle-btn-inline"
                   [attr.aria-label]="mobileSidebarOpen() ? 'Close menu' : 'Open menu'"
@@ -63,17 +64,6 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
                 >
                   <span translate="no" class="material-icons">{{ mobileSidebarOpen() ? 'close' : 'menu' }}</span>
                 </button>
-                @if (headerLogo(); as logo) {
-                  <img class="space-context-logo" [src]="logo" [alt]="spaceSignal()?.name" />
-                } @else {
-                  <span translate="no" class="material-icons">folder_special</span>
-                }
-                <div class="space-context">
-                  @if (groupPath(); as gPath) {
-                    <a class="space-context-group" [routerLink]="gPath | spaceRoute" [title]="groupLabel()">{{ groupLabel() }}</a>
-                  }
-                  <span class="space-context-name" [title]="spaceSignal()?.name">{{ spaceSignal()?.name }}</span>
-                </div>
                 @if (sharedFilePaths().has('')) {
                   <span translate="no" class="material-icons shared-indicator" title="Repository is publicly shared">lock_open</span>
                 }
@@ -84,7 +74,84 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
                 >
                   <span translate="no" class="material-icons">share</span>
                 </button>
-              </div>
+                @if (members().length > 0) {
+                  <button
+                    type="button"
+                    class="header-members"
+                    cdkOverlayOrigin
+                    #membersOrigin="cdkOverlayOrigin"
+                    aria-haspopup="dialog"
+                    [attr.aria-expanded]="membersOpen()"
+                    [attr.aria-label]="membersLabel()"
+                    [title]="membersOpen() ? 'Hide members' : membersLabel()"
+                    (click)="membersOpen.set(!membersOpen())"
+                  >
+                    @for (m of previewMembers(); track m.userId) {
+                      <span
+                        class="member-avatar"
+                        [class.is-online]="isOnline(m.userId)"
+                        [style.background]="avatarBackground(m.userId)"
+                        [title]="memberTooltip(m)"
+                      >{{ initials(m.userName) }}</span>
+                    }
+                    @if (hiddenMemberCount() > 0) {
+                      <span class="member-avatar member-avatar-more">+{{ hiddenMemberCount() }}</span>
+                    }
+                  </button>
+                  <ng-template
+                    cdkConnectedOverlay
+                    [cdkConnectedOverlayOrigin]="membersOrigin"
+                    [cdkConnectedOverlayOpen]="membersOpen()"
+                    [cdkConnectedOverlayPositions]="membersPanelPositions"
+                    [cdkConnectedOverlayHasBackdrop]="true"
+                    cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+                    (backdropClick)="membersOpen.set(false)"
+                    (detach)="membersOpen.set(false)"
+                    (overlayKeydown)="onMembersPanelKeydown($event)"
+                  >
+                    <div class="members-panel" role="dialog" aria-label="Members">
+                      <div class="members-panel-head">
+                        <span class="members-panel-title">Members · {{ members().length }}</span>
+                        @if (onlineCount() > 0) {
+                          <span class="members-online" [title]="onlineTooltip()">
+                            <span class="online-dot" aria-hidden="true"></span>{{ onlineCount() }} online
+                          </span>
+                        }
+                      </div>
+                      <ul class="members-list">
+                        @for (m of sortedMembers(); track m.userId) {
+                          <li class="members-list-item" [title]="m.userEmail">
+                            <span
+                              class="member-avatar"
+                              [class.is-online]="isOnline(m.userId)"
+                              [style.background]="avatarBackground(m.userId)"
+                            >{{ initials(m.userName) }}</span>
+                            <span class="member-text">
+                              <span class="member-name">{{ m.userName }}</span>
+                              @if (whereIs(m.userId); as where) {
+                                <span class="member-meta member-meta--online">{{ where }}</span>
+                              } @else {
+                                <span class="member-meta">{{ memberMeta(m) }}</span>
+                              }
+                            </span>
+                          </li>
+                        }
+                        <!-- Online with access from outside the member list (an instance admin, say). -->
+                        @for (u of onlineOutsiders(); track u.userId) {
+                          <li class="members-list-item">
+                            <span class="member-avatar is-online" [style.background]="avatarBackground(u.userId)">{{ initials(u.name) }}</span>
+                            <span class="member-text">
+                              <span class="member-name">{{ u.name }}</span>
+                              <span class="member-meta member-meta--online">{{ whereIs(u.userId) }}</span>
+                            </span>
+                          </li>
+                        }
+                      </ul>
+                    </div>
+                  </ng-template>
+                }
+              </app-space-context>
+
               <div class="sidebar-search">
                 <span translate="no" class="material-icons">search</span>
                 <input
@@ -110,124 +177,6 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
                     (keydown.escape)="cancelCreateFolder()"
                     (blur)="cancelCreateFolder()"
                   />
-                </div>
-              }
-
-              <!-- Navigation -->
-              <nav class="sidebar-nav">
-                <a
-                  [routerLink]="spaceSignal()?.fullPath | spaceRoute"
-                  [routerLinkActiveOptions]="{ exact: true }"
-                  routerLinkActive="active"
-                  class="nav-item"
-                >
-                  <span translate="no" class="material-icons">home</span>
-                  Overview
-                </a>
-                @if (caps.aiChat()) {
-                  <a
-                    routerLink="/ask"
-                    [queryParams]="{ space: spaceSignal()?.id }"
-                    class="nav-item"
-                  >
-                    <span translate="no" class="material-icons">auto_awesome</span>
-                    Ask
-                  </a>
-                }
-                <a
-                  [routerLink]="spaceSignal()?.fullPath | spaceRoute:'tasks'"
-                  routerLinkActive="active"
-                  class="nav-item"
-                >
-                  <span translate="no" class="material-icons">task_alt</span>
-                  Tasks
-                </a>
-                @if (caps.aiInbox()) {
-                  <a
-                    [routerLink]="spaceSignal()?.fullPath | spaceRoute:'inbox'"
-                    routerLinkActive="active"
-                    class="nav-item"
-                  >
-                    <span translate="no" class="material-icons">move_to_inbox</span>
-                    Inbox
-                    @if (unsortedCount() > 0) {
-                      <span class="inbox-badge">{{ unsortedCount() }}</span>
-                    }
-                  </a>
-                }
-                @if (canManageSpace()) {
-                  <a
-                    [routerLink]="spaceSignal()?.fullPath | spaceRoute:'settings'"
-                    routerLinkActive="active"
-                    class="nav-item"
-                  >
-                    <span translate="no" class="material-icons">settings</span>
-                    Settings
-                  </a>
-                }
-              </nav>
-
-              <!-- Members -->
-              @if (members().length > 0) {
-                <div class="sidebar-members">
-                  <button
-                    type="button"
-                    class="members-strip"
-                    [attr.aria-expanded]="membersExpanded()"
-                    [title]="membersExpanded() ? 'Hide members' : 'Show members'"
-                    (click)="membersExpanded.set(!membersExpanded())"
-                  >
-                    <span class="members-label">Members</span>
-                    @if (onlineCount() > 0) {
-                      <span class="members-online" [title]="onlineTooltip()">
-                        <span class="online-dot" aria-hidden="true"></span>{{ onlineCount() }} online
-                      </span>
-                    }
-                    <span class="members-avatars">
-                      @for (m of previewMembers(); track m.userId) {
-                        <span
-                          class="member-avatar"
-                          [class.is-online]="isOnline(m.userId)"
-                          [style.background]="avatarBackground(m.userId)"
-                          [title]="memberTooltip(m)"
-                        >{{ initials(m.userName) }}</span>
-                      }
-                      @if (hiddenMemberCount() > 0) {
-                        <span class="member-avatar member-avatar-more">+{{ hiddenMemberCount() }}</span>
-                      }
-                    </span>
-                  </button>
-                  @if (membersExpanded()) {
-                    <ul class="members-list">
-                      @for (m of sortedMembers(); track m.userId) {
-                        <li class="members-list-item" [title]="m.userEmail">
-                          <span
-                            class="member-avatar"
-                            [class.is-online]="isOnline(m.userId)"
-                            [style.background]="avatarBackground(m.userId)"
-                          >{{ initials(m.userName) }}</span>
-                          <span class="member-text">
-                            <span class="member-name">{{ m.userName }}</span>
-                            @if (whereIs(m.userId); as where) {
-                              <span class="member-meta member-meta--online">{{ where }}</span>
-                            } @else {
-                              <span class="member-meta">{{ memberMeta(m) }}</span>
-                            }
-                          </span>
-                        </li>
-                      }
-                      <!-- Online with access from outside the member list (an instance admin, say). -->
-                      @for (u of onlineOutsiders(); track u.userId) {
-                        <li class="members-list-item">
-                          <span class="member-avatar is-online" [style.background]="avatarBackground(u.userId)">{{ initials(u.name) }}</span>
-                          <span class="member-text">
-                            <span class="member-name">{{ u.name }}</span>
-                            <span class="member-meta member-meta--online">{{ whereIs(u.userId) }}</span>
-                          </span>
-                        </li>
-                      }
-                    </ul>
-                  }
                 </div>
               }
 
@@ -782,60 +731,10 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
       }
     }
 
-    .sidebar-header {
-      display: flex;
-      align-items: center;
-      gap: var(--spacing-sm);
-      padding: var(--spacing-md) var(--spacing-lg);
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      border-bottom: 1px solid var(--border);
-
-      .material-icons {
-        font-size: 18px;
-        color: var(--primary);
-      }
-    }
-
-    .space-context-logo {
-      width: 24px;
-      height: 24px;
-      border-radius: var(--radius-sm);
-      object-fit: contain;
-      flex-shrink: 0;
-    }
-
-    .space-context {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      line-height: 1.25;
-    }
-
-    .space-context-group {
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--text-muted);
-      text-decoration: none;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-
-      &:hover {
-        color: var(--primary);
-        text-decoration: underline;
-      }
-    }
-
-    .space-context-name {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-primary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    // Icons the space puts into the shared header (share, public-link lock, menu).
+    .sidebar-context .material-icons {
+      font-size: 18px;
+      color: var(--primary);
     }
 
     .sidebar-action-btn {
@@ -854,7 +753,7 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
       &:hover { color: var(--primary); }
     }
 
-    .sidebar-header:hover .sidebar-action-btn { opacity: 1; }
+    .sidebar-context:hover .sidebar-action-btn { opacity: 1; }
 
     .sidebar-share-btn {
       background: none;
@@ -878,11 +777,11 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
       }
     }
 
-    .sidebar-header:hover .sidebar-share-btn {
+    .sidebar-context:hover .sidebar-share-btn {
       opacity: 1;
     }
 
-    .sidebar-header:hover .shared-indicator {
+    .sidebar-context:hover .shared-indicator {
       display: none;
     }
 
@@ -899,7 +798,7 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
       align-items: center;
       gap: 6px;
       padding: 8px 12px;
-      margin: 0 var(--spacing-sm) var(--spacing-sm);
+      margin: var(--spacing-sm);
       background: var(--background);
       border: 1px solid var(--border);
       border-radius: var(--radius-sm);
@@ -934,68 +833,53 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
       }
     }
 
-    .sidebar-nav {
-      padding: var(--spacing-sm);
-      border-bottom: 1px solid var(--border);
-    }
-
-    .nav-item {
+    .header-members {
       display: flex;
       align-items: center;
-      gap: var(--spacing-sm);
-      padding: var(--spacing-sm) var(--spacing-md);
-      color: var(--text-secondary);
-      text-decoration: none;
-      font-size: 14px;
-      font-weight: 500;
-      border-radius: var(--radius-md);
-      transition: all var(--transition);
-      margin-bottom: 2px;
+      flex-shrink: 0;
+      padding: 2px;
+      margin-right: -2px;
+      background: none;
+      border: 0;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background var(--transition);
 
-      .material-icons {
-        font-size: 20px;
-      }
+      /* Overlap the chips so a long roster stays inside the sidebar width. */
+      .member-avatar + .member-avatar { margin-left: -6px; }
 
-      &:hover {
-        color: var(--text-primary);
+      &:hover,
+      &[aria-expanded="true"] {
         background: var(--background);
       }
 
-      &.active {
-        color: var(--primary);
-        background: color-mix(in srgb, var(--primary) 10%, transparent);
+      &:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 1px;
       }
     }
 
-    .inbox-badge {
-      margin-left: auto;
-      background: var(--primary);
-      color: white;
-      border-radius: 999px;
-      padding: 1px 7px;
-      font-size: 11px;
-      font-weight: 700;
-      line-height: 1.6;
-    }
-
-    .sidebar-members {
+    /* Narrower than the default sidebar, so it opens over the sidebar itself. */
+    .members-panel {
+      width: 256px;
+      max-width: calc(100vw - 24px);
+      margin: 6px 0;
       padding: var(--spacing-sm) var(--spacing-md);
-      border-bottom: 1px solid var(--border);
+      box-sizing: border-box;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      box-shadow: var(--shadow-lg);
     }
 
-    .members-strip {
+    .members-panel-head {
       display: flex;
       align-items: center;
       gap: var(--spacing-sm);
-      width: 100%;
-      padding: var(--spacing-sm) 0;
-      background: none;
-      border: 0;
-      cursor: pointer;
-      text-align: left;
+      padding: 4px 0 6px;
     }
 
-    .members-label {
+    .members-panel-title {
       font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.06em;
@@ -1007,7 +891,7 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      margin-left: 6px;
+      margin-left: auto;
       font-size: 10px;
       font-weight: 600;
       color: var(--text-muted);
@@ -1021,16 +905,6 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
       height: 7px;
       border-radius: 9999px;
       background: var(--success);
-    }
-
-    .members-avatars {
-      display: flex;
-      align-items: center;
-      margin-left: auto;
-      /* Overlap the chips so a long roster stays inside the sidebar width. */
-      padding-left: 6px;
-
-      .member-avatar + .member-avatar { margin-left: -6px; }
     }
 
     .member-avatar {
@@ -1104,9 +978,11 @@ import { MoveProgressDialogComponent } from '../../shared/components/move-progre
     .members-list {
       list-style: none;
       margin: 0;
-      padding: 0 0 var(--spacing-sm);
-      max-height: 220px;
+      padding: 0;
+      max-height: min(320px, 50vh);
       overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
     }
 
     .members-list-item {
@@ -1761,8 +1637,6 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
   private static readonly DEFAULT_WIDTH = 280;
   private static readonly MIN_WIDTH = 200;
   private static readonly MAX_WIDTH = 500;
-  /** Avatar chips in the collapsed member strip before it spills into "+N". */
-  private static readonly MEMBER_CHIP_LIMIT = 5;
   @Input() space!: Space;
   @Input() fullPath!: string;
 
@@ -1772,10 +1646,6 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
    *  folder-overview pane does. Falls back to the prettified filename when a
    *  title isn't available for that path. */
   documentTitles = signal<Map<string, string>>(new Map());
-  unsortedCount = signal(0);
-  /** True when the current user has ADMIN on this space (or is super admin) —
-   *  gates the Settings nav item; the backend enforces the same rule. */
-  canManageSpace = signal(false);
   loading = signal(false);
   expandedFolders = signal<Set<string>>(new Set());
 
@@ -1856,17 +1726,6 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
   newFolderName = '';
   breadcrumbSegments = signal<{ label: string; path: string; isFile: boolean }[]>([]);
   pathBreadcrumbs = signal<{ name: string; path: string }[]>([]);
-  /** Full path of the parent group (everything before the last segment), or null for top-level spaces. */
-  groupPath = computed(() => {
-    const space = this.spaceSignal();
-    if (!space?.parentId) return null;
-    const idx = space.fullPath.lastIndexOf('/');
-    return idx > 0 ? space.fullPath.slice(0, idx) : null;
-  });
-  groupLabel = computed(() => this.groupPath()?.split('/').join(' / ') ?? '');
-  /** Logo inherited from the nearest ancestor group when the space has none of its own. */
-  parentLogoUrl = signal<string | null>(null);
-  headerLogo = computed(() => this.spaceSignal()?.logoUrl || this.parentLogoUrl());
   shareFilePath = signal<string | null>(null);
   exportStatePath = signal<string | null>(null);
   shareIsDirectory = signal(false);
@@ -1882,8 +1741,13 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
 
   /** Everyone with effective access to this space, strongest level first. */
   members = signal<SpaceMember[]>([]);
-  membersExpanded = signal(false);
-  /** Chips shown in the collapsed strip; the rest collapse into a "+N" chip. */
+  membersOpen = signal(false);
+  /** Right edge under the chips first, so the panel opens over the sidebar. */
+  readonly membersPanelPositions: ConnectedPosition[] = [
+    { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top' },
+    { originX: 'start', originY: 'bottom', overlayX: 'start', overlayY: 'top' },
+    { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom' }
+  ];
   private readonly liveSocket = inject(LiveSocketService);
   private readonly auth = inject(AuthService);
   private releaseLive: (() => void) | null = null;
@@ -1891,7 +1755,7 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
   private readonly presence = computed(() => this.liveSocket.watchedPresence());
   private readonly onlineIds = computed(() => new Set((this.presence()?.online ?? []).map(u => u.userId)));
   onlineCount = computed(() => this.onlineIds().size);
-  /** Members online first, so the collapsed strip shows who is around. */
+  /** Members online first, so the header chips show who is around. */
   sortedMembers = computed(() => {
     const online = this.onlineIds();
     return [...this.members()].sort((a, b) => Number(online.has(b.userId)) - Number(online.has(a.userId)));
@@ -1911,9 +1775,25 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
     }
     return byPath;
   });
-  previewMembers = computed(() => this.sortedMembers().slice(0, SpaceComponent.MEMBER_CHIP_LIMIT));
+  /** Avatar chips in the header before "+N": fewer on a narrow sidebar, so the
+   *  space name keeps its room next to them. */
+  private readonly memberChipLimit = computed(() => {
+    const width = this.sidebarWidth();
+    return width >= 340 ? 3 : width >= 300 ? 2 : 1;
+  });
+  /** Chips shown in the header; the rest collapse into a "+N" chip, which is
+   *  never "+1": that chip takes the room the last member's own would. */
+  previewMembers = computed(() => {
+    const members = this.sortedMembers();
+    const limit = this.memberChipLimit();
+    return members.length <= limit + 1 ? members : members.slice(0, limit);
+  });
+  membersLabel = computed(() => {
+    const online = this.onlineCount();
+    return `${this.members().length} members` + (online > 0 ? `, ${online} online` : '');
+  });
   hiddenMemberCount = computed(() =>
-    Math.max(0, this.members().length - SpaceComponent.MEMBER_CHIP_LIMIT)
+    this.members().length - this.previewMembers().length
   );
   readonly initials = getInitials;
 
@@ -1937,9 +1817,7 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
     private spacesService: SpacesService,
     private documentsService: DocumentsService,
     private sharedLinksService: SharedLinksService,
-    private inboxService: InboxService,
     private annotationsService: AnnotationsService,
-    protected caps: CapabilitiesService,
     protected prefs: DisplayPrefsService,
     private toastService: ToastService,
     private stateExportService: StateExportService
@@ -1980,12 +1858,9 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
       this.loadSharedLinks(this.space.id);
       this.loadAnnotationCounts(this.space.id);
       this.buildPathBreadcrumbs();
-      this.loadInboxCount(this.space.id);
-      this.loadMyPermission(this.space.id);
       this.loadMembers(this.space.id);
       this.releaseLive ??= this.liveSocket.acquire();
       this.liveSocket.watchSpace(this.space.id);
-      this.loadContextLogo(this.space);
       this.updateTitle();
     }
   }
@@ -2024,7 +1899,7 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
 
   private loadMembers(spaceId: string): void {
     this.members.set([]);
-    this.membersExpanded.set(false);
+    this.membersOpen.set(false);
     this.spacesService.getMembers(spaceId).subscribe({
       next: (members) => this.members.set(members),
       error: () => this.members.set([])
@@ -2045,41 +1920,21 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
     return parts.join(' · ');
   }
 
+  onMembersPanelKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      // Used up here: the page's own Escape would also close the mobile drawer behind the panel.
+      event.stopPropagation();
+      this.membersOpen.set(false);
+    }
+  }
+
   memberTooltip(m: SpaceMember): string {
     return `${m.userName} · ${this.memberMeta(m)}`;
   }
 
   avatarBackground(userId: string): string {
     return avatarGradient(userId);
-  }
-
-  private loadMyPermission(spaceId: string): void {
-    this.canManageSpace.set(false);
-    this.annotationsService.getMyPermission(spaceId).subscribe({
-      next: (res) => this.canManageSpace.set(res.level === 'ADMIN'),
-      error: () => this.canManageSpace.set(false)
-    });
-  }
-
-  private loadContextLogo(space: Space): void {
-    this.parentLogoUrl.set(null);
-    if (!space.logoUrl && space.parentId) {
-      this.resolveParentLogo(space.parentId);
-    }
-  }
-
-  /** Walks up the group chain until a logo is found (spaces don't carry their parent's logoUrl). */
-  private resolveParentLogo(parentId: string): void {
-    this.spacesService.getSpace(parentId).subscribe({
-      next: parent => {
-        if (parent.logoUrl) {
-          this.parentLogoUrl.set(parent.logoUrl);
-        } else if (parent.parentId) {
-          this.resolveParentLogo(parent.parentId);
-        }
-      },
-      error: () => {}
-    });
   }
 
   private buildPathBreadcrumbs(): void {
@@ -2222,13 +2077,6 @@ export class SpaceComponent implements OnInit, OnChanges, OnDestroy {
         this.toastService.success('Translation removed', `The ${this.languageLabel(code)} translation was removed.`);
       },
       error: () => this.toastService.error('Could not remove translation', 'Please try again.')
-    });
-  }
-
-  loadInboxCount(spaceId: string): void {
-    this.inboxService.getUnsortedCount(spaceId).subscribe({
-      next: (res) => this.unsortedCount.set(res.count),
-      error: () => this.unsortedCount.set(0)
     });
   }
 

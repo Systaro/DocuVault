@@ -1,4 +1,4 @@
-import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -13,6 +13,7 @@ import { MarkdownRenderService } from '../../shared/services/markdown-render.ser
 import { ToastService } from '../../shared/services/toast.service';
 import { spaceRoute } from '../../shared/utils/route-utils';
 import { LayoutComponent } from '../../shared/components/layout.component';
+import { SpaceContextComponent } from '../../shared/components/space-context.component';
 import { AskComposerComponent, AskSubmission } from './ask-composer.component';
 import { EVERYWHERE } from './space-picker.component';
 import { MessageAttachmentsComponent } from '../../shared/components/message-attachments.component';
@@ -29,11 +30,14 @@ import { DraftDialogComponent, DraftSubmission } from './draft-dialog.component'
 @Component({
   selector: 'app-ask',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, LayoutComponent, AskComposerComponent, MessageAttachmentsComponent, ProposalCardComponent, SaveAnswerDialogComponent, DraftDialogComponent],
+  imports: [CommonModule, FormsModule, RouterLink, LayoutComponent, SpaceContextComponent, AskComposerComponent, MessageAttachmentsComponent, ProposalCardComponent, SaveAnswerDialogComponent, DraftDialogComponent],
   template: `
     <app-layout>
     <div class="ask-page">
       <aside class="ask-sidebar" [class.open]="sidebarOpen()">
+        @if (contextSpace(); as space) {
+          <app-space-context [space]="space" [askActive]="true" />
+        }
         <div class="sidebar-top">
           <button type="button" class="btn btn-primary new-btn" (click)="newConversation()">
             <span translate="no" class="material-icons">add</span>New conversation
@@ -678,7 +682,7 @@ import { DraftDialogComponent, DraftSubmission } from './draft-dialog.component'
 })
 export class AskComponent implements OnInit, OnDestroy {
   @ViewChild('scroller') scroller?: ElementRef<HTMLDivElement>;
-  @ViewChild('composer') composer?: AskComposerComponent;
+  composer = viewChild<AskComposerComponent>('composer');
 
   private ai = inject(AiService);
   private spacesService = inject(SpacesService);
@@ -714,6 +718,14 @@ export class AskComponent implements OnInit, OnDestroy {
   drafting = signal(false);
 
   active = computed(() => this.conversations().find(c => c.id === this.activeId()) ?? null);
+  /** The repository being asked about: the open conversation's, else the one picked in the ask box.
+   *  Its header and tabs sit above the list, so Ask keeps the way back into the space. */
+  contextSpace = computed(() => {
+    const active = this.active();
+    const id = active ? active.spaceId : (this.composer()?.selectedSpaceId() ?? this.requestedSpaceId());
+    const space = id ? this.spaces().find(s => s.id === id) : undefined;
+    return space?.type === 'REPOSITORY' ? space : null;
+  });
 
   /** A draft asked for while another conversation was open; it starts once the page is on a new one. */
   private pendingDraft?: DraftSubmission;
@@ -812,7 +824,7 @@ export class AskComponent implements OnInit, OnDestroy {
   newConversation(): void {
     this.sidebarOpen.set(false);
     this.router.navigate(['/ask']);
-    setTimeout(() => this.composer?.focus());
+    setTimeout(() => this.composer()?.focus());
   }
 
   onQuery(value: string): void {
