@@ -25,6 +25,8 @@ export interface AppSettings {
   'mail.from-name'?: SettingValue;
   'pdf.render-url'?: SettingValue;
   'pdf.api-key'?: SettingValue;
+  'slack.bot-token'?: SettingValue;
+  'slack.signing-secret'?: SettingValue;
 }
 
 export interface UpdateSettingsRequest {
@@ -43,6 +45,13 @@ export interface UpdateSettingsRequest {
   mailFromName?: string;
   pdfRenderUrl?: string;
   pdfApiKey?: string;
+  slackBotToken?: string;
+  slackSigningSecret?: string;
+}
+
+export interface SlackManifest {
+  manifest: string;
+  requestUrl: string;
 }
 
 export interface TestResult {
@@ -68,6 +77,14 @@ export class SettingsService {
 
   testOpenai(apiKey?: string, model?: string): Observable<TestResult> {
     return this.http.post<TestResult>('/api/settings/test-openai', { apiKey, model });
+  }
+
+  testSlack(token?: string): Observable<TestResult> {
+    return this.http.post<TestResult>('/api/settings/test-slack', { token });
+  }
+
+  getSlackManifest(): Observable<SlackManifest> {
+    return this.http.get<SlackManifest>('/api/settings/slack-manifest');
   }
 
   testEmail(to: string): Observable<TestResult> {

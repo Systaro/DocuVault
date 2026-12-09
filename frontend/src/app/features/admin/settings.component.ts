@@ -352,7 +352,7 @@ const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
         <!-- Email / SMTP -->
         <div class="settings-card" id="email">
           <div class="settings-card-header">
-            <div class="settings-card-icon">
+            <div class="settings-card-icon git">
               <span translate="no" class="material-icons">mail</span>
             </div>
             <div>
@@ -456,7 +456,7 @@ const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
         <!-- PDF export -->
         <div class="settings-card" id="pdf">
           <div class="settings-card-header">
-            <div class="settings-card-icon">
+            <div class="settings-card-icon git">
               <span translate="no" class="material-icons">picture_as_pdf</span>
             </div>
             <div>
@@ -500,6 +500,94 @@ const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
                   <span translate="no" class="material-icons animate-spin">sync</span> Saving…
                 } @else {
                   <span translate="no" class="material-icons">save</span> Save PDF settings
+                }
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Slack link previews -->
+        <div class="settings-card" id="slack">
+          <div class="settings-card-header">
+            <div class="settings-card-icon git">
+              <span translate="no" class="material-icons">forum</span>
+            </div>
+            <div>
+              <h2>Slack link previews</h2>
+              <p>Optional. Links to {{ branding.appName() }} posted in Slack show the document's title, description and preview image</p>
+            </div>
+          </div>
+
+          <div class="settings-card-body">
+            <p class="card-note">
+              A preview appears only when the person who posted the link can open the document here, matched by
+              the email address of their Slack account. Channels shared with other organisations never show one.
+              Share links show what anyone with the link would see.
+            </p>
+
+            <ol class="setup-steps">
+              <li>
+                Copy the app manifest, made for this installation.
+                <button (click)="copySlackManifest()" [disabled]="!slackManifest()" class="btn btn-secondary btn-small">
+                  <span translate="no" class="material-icons">content_copy</span> Copy manifest
+                </button>
+              </li>
+              <li>
+                On <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener">api.slack.com/apps</a>
+                choose <strong>Create New App</strong>, then <strong>From a manifest</strong>, pick your workspace and paste it.
+              </li>
+              <li>Install the app to your workspace.</li>
+              <li>
+                Paste the <strong>Bot User OAuth Token</strong> (OAuth &amp; Permissions) and the
+                <strong>Signing Secret</strong> (Basic Information) below and save.
+              </li>
+            </ol>
+
+            @if (slackManifest()) {
+              <details class="manifest">
+                <summary>Show the manifest</summary>
+                <pre translate="no">{{ slackManifest() }}</pre>
+              </details>
+              <p class="form-hint manifest-hint">Slack sends link events to <code translate="no">{{ slackRequestUrl() }}</code>.</p>
+            }
+
+            <div class="form-group">
+              <label for="slackBotToken">Bot token</label>
+              <input id="slackBotToken" type="password" [(ngModel)]="slackBotToken"
+                     [placeholder]="slackTokenConfigured() ? 'Saved — type to replace' : 'xoxb-…'"
+                     class="form-input" autocomplete="off" />
+            </div>
+
+            <div class="form-group">
+              <label for="slackSigningSecret">Signing secret</label>
+              <input id="slackSigningSecret" type="password" [(ngModel)]="slackSigningSecret"
+                     [placeholder]="slackSecretConfigured() ? 'Saved — type to replace' : 'From Basic Information'"
+                     class="form-input" autocomplete="off" />
+              <p class="form-hint">
+                Both are stored encrypted. Requests from Slack are only accepted with a valid signature.
+              </p>
+            </div>
+
+            @if (slackResult()) {
+              <div class="test-result" [class.success]="slackResult()?.success" [class.error]="!slackResult()?.success">
+                <span translate="no" class="material-icons">{{ slackResult()?.success ? 'check_circle' : 'error' }}</span>
+                {{ slackResult()?.message }}
+              </div>
+            }
+
+            <div class="button-row">
+              <button (click)="testSlack()" [disabled]="testingSlack()" class="btn btn-secondary">
+                @if (testingSlack()) {
+                  <span translate="no" class="material-icons animate-spin">sync</span> Testing…
+                } @else {
+                  <span translate="no" class="material-icons">wifi_tethering</span> Test connection
+                }
+              </button>
+              <button (click)="saveSlack()" [disabled]="savingSlack()" class="btn btn-primary">
+                @if (savingSlack()) {
+                  <span translate="no" class="material-icons animate-spin">sync</span> Saving…
+                } @else {
+                  <span translate="no" class="material-icons">save</span> Save Slack settings
                 }
               </button>
             </div>
@@ -690,6 +778,67 @@ const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
         background: color-mix(in srgb, var(--primary) 10%, transparent);
         color: var(--primary-dark);
       }
+    }
+
+    .card-note {
+      margin: 0 0 var(--spacing-md);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    .setup-steps {
+      margin: 0 0 var(--spacing-md);
+      padding-left: 20px;
+      list-style: decimal;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-primary);
+
+      li {
+        margin-bottom: var(--spacing-xs);
+      }
+
+      a {
+        color: var(--primary);
+      }
+    }
+
+    .btn.btn-small {
+      padding: 4px 10px;
+      margin-left: var(--spacing-xs);
+      font-size: 12px;
+
+      .material-icons {
+        font-size: 15px;
+      }
+    }
+
+    .manifest {
+      margin-bottom: var(--spacing-xs);
+      font-size: 13px;
+
+      summary {
+        cursor: pointer;
+        color: var(--text-secondary);
+      }
+
+      pre {
+        max-height: 260px;
+        overflow: auto;
+        margin: var(--spacing-sm) 0 0;
+        padding: var(--spacing-md);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background: var(--background);
+        color: var(--text-primary);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+    }
+
+    .manifest-hint {
+      margin-bottom: var(--spacing-lg);
     }
 
     .test-result {
@@ -1025,6 +1174,17 @@ export class SettingsComponent implements OnInit, OnDestroy {
   testingEmail = signal(false);
   savingEmail = signal(false);
 
+  // Slack link previews
+  slackBotToken = '';
+  slackSigningSecret = '';
+  slackTokenConfigured = signal(false);
+  slackSecretConfigured = signal(false);
+  slackManifest = signal('');
+  slackRequestUrl = signal('');
+  testingSlack = signal(false);
+  savingSlack = signal(false);
+  slackResult = signal<TestResult | null>(null);
+
   // PDF export
   pdfRenderUrl = '';
   pdfApiKey = '';
@@ -1038,6 +1198,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.resetBrandingForm();
     this.loadSettings();
+    this.loadSlackManifest();
   }
 
   ngOnDestroy(): void {
@@ -1135,6 +1296,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
         // box with a "Saved" placeholder, and typing replaces it.
         this.pdfKeyConfigured.set(settings['pdf.api-key']?.configured === true);
         this.pdfApiKey = '';
+        this.slackTokenConfigured.set(settings['slack.bot-token']?.configured === true);
+        this.slackSecretConfigured.set(settings['slack.signing-secret']?.configured === true);
+        this.slackBotToken = '';
+        this.slackSigningSecret = '';
         this.testEmailTo = '';
         this.loading.set(false);
       },
@@ -1241,6 +1406,58 @@ export class SettingsComponent implements OnInit, OnDestroy {
       error: () => {
         this.savingPdf.set(false);
         this.pdfSaveResult.set({ success: false, message: 'Failed to save settings' });
+      }
+    });
+  }
+
+  private loadSlackManifest(): void {
+    this.settingsService.getSlackManifest().subscribe({
+      next: (result) => {
+        this.slackManifest.set(result.manifest);
+        this.slackRequestUrl.set(result.requestUrl);
+      },
+      error: () => this.slackManifest.set('')
+    });
+  }
+
+  copySlackManifest(): void {
+    navigator.clipboard.writeText(this.slackManifest()).then(
+      () => this.toast.success('Manifest copied', 'Paste it into Slack under Create New App, From a manifest.'),
+      () => this.toast.error('Could not copy', 'Open "Show the manifest" and copy it from there.')
+    );
+  }
+
+  testSlack(): void {
+    this.testingSlack.set(true);
+    this.slackResult.set(null);
+    this.settingsService.testSlack(this.slackBotToken || undefined).subscribe({
+      next: (result) => {
+        this.slackResult.set(result);
+        this.testingSlack.set(false);
+      },
+      error: () => {
+        this.slackResult.set({ success: false, message: 'Failed to test the connection' });
+        this.testingSlack.set(false);
+      }
+    });
+  }
+
+  saveSlack(): void {
+    this.savingSlack.set(true);
+    this.slackResult.set(null);
+    this.settingsService.updateSettings({
+      // An empty field keeps what is stored; only typed values are sent.
+      slackBotToken: this.slackBotToken || undefined,
+      slackSigningSecret: this.slackSigningSecret || undefined
+    }).subscribe({
+      next: () => {
+        this.loadSettings();
+        this.savingSlack.set(false);
+        this.slackResult.set({ success: true, message: 'Slack settings saved' });
+      },
+      error: () => {
+        this.savingSlack.set(false);
+        this.slackResult.set({ success: false, message: 'Failed to save settings' });
       }
     });
   }

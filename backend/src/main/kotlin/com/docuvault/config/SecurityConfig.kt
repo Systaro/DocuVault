@@ -66,6 +66,8 @@ class SecurityConfig(
                     // and its shared secret, never with a session.
                     .requestMatchers(org.springframework.http.HttpMethod.GET, "/office/file").permitAll()
                     .requestMatchers(org.springframework.http.HttpMethod.POST, "/office/callback").permitAll()
+                    // Slack's Events API: every request is checked against the app's signing secret.
+                    .requestMatchers(org.springframework.http.HttpMethod.POST, "/integrations/slack/events").permitAll()
                     .requestMatchers("/oauth/**").permitAll()
                     .requestMatchers("/mcp").permitAll()
                     // Redeeming a transfer ticket: the ticket itself is the credential (issuing one is authenticated).

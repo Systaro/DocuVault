@@ -10,6 +10,7 @@ import com.docuvault.infrastructure.repository.DocumentRepository
 import com.docuvault.api.teams.TeamSpacePermissionDto
 import com.docuvault.api.teams.toDto as teamPermissionToDto
 import com.docuvault.infrastructure.repository.SpacePermissionRepository
+import com.docuvault.infrastructure.repository.findByPath
 import com.docuvault.infrastructure.repository.SpaceRepository
 import com.docuvault.infrastructure.repository.TeamRepository
 import com.docuvault.infrastructure.repository.TeamSpacePermissionRepository
@@ -240,16 +241,8 @@ class SpaceController(
     }
 
     /** Walks a slug path down the space tree, ignoring permissions. */
-    private fun resolveSpaceByPath(fullPath: String): Space? {
-        val slugs = fullPath.split("/").filter { it.isNotBlank() }
-        if (slugs.isEmpty()) return null
-        var current: Space? = spaceRepository.findBySlugAndParentIsNull(slugs[0])
-        for (i in 1 until slugs.size) {
-            if (current == null) return null
-            current = spaceRepository.findBySlugAndParentId(slugs[i], current.id)
-        }
-        return current
-    }
+    private fun resolveSpaceByPath(fullPath: String): Space? =
+        spaceRepository.findByPath(fullPath.split("/").filter { it.isNotBlank() })
 
     @GetMapping("/path/{*fullPath}")
     fun getSpaceByPath(
@@ -264,15 +257,8 @@ class SpaceController(
             return ResponseEntity.badRequest().build()
         }
 
-        var currentSpace: Space? = spaceRepository.findBySlugAndParentIsNull(slugs[0])
-        for (i in 1 until slugs.size) {
-            if (currentSpace == null) break
-            currentSpace = spaceRepository.findBySlugAndParentId(slugs[i], currentSpace.id)
-        }
-
-        if (currentSpace == null) {
-            return ResponseEntity.notFound().build()
-        }
+        val currentSpace = spaceRepository.findByPath(slugs)
+            ?: return ResponseEntity.notFound().build()
 
         if (!permissionService.hasAccess(user.id!!, currentSpace.id!!, user.role)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build()

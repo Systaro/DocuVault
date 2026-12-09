@@ -29,6 +29,8 @@ class SettingsService(
     @Value("\${app.mail.from-name}") private val defaultMailFromName: String,
     @Value("\${pdf.render-url:}") private val defaultPdfRenderUrl: String,
     @Value("\${pdf.api-key:}") private val defaultPdfApiKey: String,
+    @Value("\${slack.bot-token:}") private val defaultSlackBotToken: String,
+    @Value("\${slack.signing-secret:}") private val defaultSlackSigningSecret: String,
     @Value("\${encryption.key}") private val encryptionKeySource: String
 ) {
     private val encryptionKey: SecretKeySpec by lazy {
@@ -79,6 +81,10 @@ class SettingsService(
         // still exports — just not as a downloaded file.
         const val PDF_RENDER_URL = "pdf.render-url"
         const val PDF_API_KEY = "pdf.api-key"
+
+        // Optional Slack app that unfurls links to this install (see SlackUnfurlService).
+        const val SLACK_BOT_TOKEN = "slack.bot-token"
+        const val SLACK_SIGNING_SECRET = "slack.signing-secret"
     }
 
     fun get(key: String): String? {
@@ -146,6 +152,9 @@ class SettingsService(
     fun getPdfApiKey(): String = getOrDefault(PDF_API_KEY, defaultPdfApiKey)
     /** Only the URL is required — a renderer may well need no key. */
     fun isPdfConfigured(): Boolean = getPdfRenderUrl().isNotBlank()
+
+    fun getSlackBotToken(): String = getOrDefault(SLACK_BOT_TOKEN, defaultSlackBotToken)
+    fun getSlackSigningSecret(): String = getOrDefault(SLACK_SIGNING_SECRET, defaultSlackSigningSecret)
 
     // Get all settings with masked sensitive values
     fun getAllSettingsForDisplay(): Map<String, SettingValue> {
@@ -230,7 +239,19 @@ class SettingsService(
                 source = if (dbSettings[PDF_API_KEY]?.isNotBlank() == true) "database" else "environment",
                 masked = true,
                 configured = (dbSettings[PDF_API_KEY]?.isNotBlank() == true) || defaultPdfApiKey.isNotBlank()
-            )
+            ),
+            SLACK_BOT_TOKEN to secretValue(dbSettings[SLACK_BOT_TOKEN], defaultSlackBotToken),
+            SLACK_SIGNING_SECRET to secretValue(dbSettings[SLACK_SIGNING_SECRET], defaultSlackSigningSecret)
+        )
+    }
+
+    private fun secretValue(stored: String?, default: String): SettingValue {
+        val fromDatabase = stored?.isNotBlank() == true
+        return SettingValue(
+            value = maskToken(if (fromDatabase) stored!! else default),
+            source = if (fromDatabase) "database" else "environment",
+            masked = true,
+            configured = fromDatabase || default.isNotBlank()
         )
     }
 

@@ -71,3 +71,13 @@ interface SpaceRepository : JpaRepository<Space, UUID> {
     @Query("SELECT s FROM Space s WHERE s.type = :type AND s.parent IS NULL")
     fun findTopLevelByType(type: SpaceType): List<Space>
 }
+
+/** Walks a slug path (`team/handbook`) down the space tree, ignoring permissions. */
+fun SpaceRepository.findByPath(slugs: List<String>): Space? {
+    if (slugs.isEmpty()) return null
+    var current = findBySlugAndParentIsNull(slugs[0])
+    for (slug in slugs.drop(1)) {
+        current = findBySlugAndParentId(slug, (current ?: return null).id)
+    }
+    return current
+}

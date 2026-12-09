@@ -9,6 +9,11 @@ import com.aallam.openai.client.OpenAI
 import com.docuvault.service.EmailService
 import com.docuvault.service.SettingValue
 import com.docuvault.service.SettingsService
+import com.docuvault.service.branding.BrandingService
+import com.docuvault.service.slack.SlackAppManifest
+import com.docuvault.service.slack.SlackUnfurlService
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.springframework.beans.factory.annotation.Value
 import kotlinx.coroutines.runBlocking
 import org.gitlab4j.api.GitLabApi
 import org.springframework.http.ResponseEntity
@@ -21,7 +26,11 @@ import kotlin.time.Duration.Companion.seconds
 @PreAuthorize("hasRole('SUPER_ADMIN')")
 class SettingsController(
     private val settingsService: SettingsService,
-    private val emailService: EmailService
+    private val emailService: EmailService,
+    private val slackUnfurlService: SlackUnfurlService,
+    private val brandingService: BrandingService,
+    private val objectMapper: ObjectMapper,
+    @Value("\${app.public-url}") private val publicUrl: String
 ) {
 
     @GetMapping
@@ -77,8 +86,30 @@ class SettingsController(
         request.pdfApiKey?.let {
             settingsService.set(SettingsService.PDF_API_KEY, it, encrypted = true)
         }
+        request.slackBotToken?.let {
+            settingsService.set(SettingsService.SLACK_BOT_TOKEN, it.trim(), encrypted = true)
+        }
+        request.slackSigningSecret?.let {
+            settingsService.set(SettingsService.SLACK_SIGNING_SECRET, it.trim(), encrypted = true)
+        }
 
         return ResponseEntity.ok(mapOf("message" to "Settings updated successfully"))
+    }
+
+    /** What the admin pastes into Slack to create the app, made for this install. */
+    @GetMapping("/slack-manifest")
+    fun slackManifest(): SlackManifestDto = SlackManifestDto(
+        manifest = objectMapper.writerWithDefaultPrettyPrinter()
+            .writeValueAsString(SlackAppManifest.build(publicUrl, brandingService.appName())),
+        requestUrl = SlackAppManifest.requestUrl(publicUrl)
+    )
+
+    @PostMapping("/test-slack")
+    fun testSlack(@RequestBody request: TestSlackRequest): ResponseEntity<TestResult> {
+        val (success, message) = slackUnfurlService.testConnection(
+            request.token?.trim()?.takeIf { it.isNotEmpty() } ?: settingsService.getSlackBotToken()
+        )
+        return ResponseEntity.ok(TestResult(success, message))
     }
 
     @PostMapping("/test-email")
@@ -204,7 +235,18 @@ data class UpdateSettingsRequest(
     val mailFromAddress: String? = null,
     val mailFromName: String? = null,
     val pdfRenderUrl: String? = null,
-    val pdfApiKey: String? = null
+    val pdfApiKey: String? = null,
+    val slackBotToken: String? = null,
+    val slackSigningSecret: String? = null
+)
+
+data class SlackManifestDto(
+    val manifest: String,
+    val requestUrl: String
+)
+
+data class TestSlackRequest(
+    val token: String? = null
 )
 
 data class TestEmailRequest(
