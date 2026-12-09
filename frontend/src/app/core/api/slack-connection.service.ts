@@ -20,6 +20,11 @@ export class SlackConnectionService {
     return this.http.get<SlackConnection>('/api/integrations/slack/connection');
   }
 
+  /** Finishes Sign in with Slack with the code Slack handed back to the account page. */
+  complete(code: string, state: string): Observable<{ connected: boolean }> {
+    return this.http.post<{ connected: boolean }>('/api/integrations/slack/connect/complete', { code, state });
+  }
+
   disconnect(): Observable<void> {
     return this.http.delete<void>('/api/integrations/slack/connection');
   }

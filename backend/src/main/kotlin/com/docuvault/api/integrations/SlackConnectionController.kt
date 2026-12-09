@@ -10,17 +10,25 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.core.userdetails.UserDetails
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.util.UriComponentsBuilder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
 /**
  * A signed-in user connects their Slack account: [connect] sends the browser to Sign in
- * with Slack, [callback] receives it back. The state that ties the two together lives in
- * the user's session, so a callback started by someone else is refused.
+ * with Slack, [callback] receives it back and hands Slack's code to the account page, which
+ * finishes with [complete]. The state that ties the steps together lives in the user's
+ * session, so a code obtained by someone else is refused.
+ *
+ * The callback itself runs without a session: the session cookie is SameSite=Strict, and a
+ * browser does not send it on the redirect coming from slack.com. The account page's own
+ * request to [complete] is same-site and carries it.
  */
 @RestController
 @RequestMapping("/integrations/slack")
@@ -54,18 +62,34 @@ class SlackConnectionController(
     @GetMapping("/connect/callback")
     fun callback(
         @RequestParam(required = false) code: String?,
-        @RequestParam(required = false) state: String?,
+        @RequestParam(required = false) state: String?
+    ): ResponseEntity<Void> {
+        if (code.isNullOrBlank() || state.isNullOrBlank()) return backToAccount("failed")
+        val location = UriComponentsBuilder.fromPath("/account")
+            .queryParam("slack", "finish")
+            .queryParam("code", code)
+            .queryParam("state", state)
+            .fragment("slack")
+            .encode()
+            .build()
+            .toUriString()
+        return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, location).build()
+    }
+
+    @PostMapping("/connect/complete")
+    fun complete(
+        @RequestBody request: CompleteSlackConnectRequest,
         @AuthenticationPrincipal principal: UserDetails,
         session: HttpSession
-    ): ResponseEntity<Void> {
+    ): ResponseEntity<Map<String, Boolean>> {
         val expected = session.getAttribute(STATE_ATTRIBUTE) as String?
         session.removeAttribute(STATE_ATTRIBUTE)
         val user = userRepository.findByEmail(principal.username)
+            ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
 
-        val stateMatches = expected != null && state != null &&
-            MessageDigest.isEqual(expected.toByteArray(), state.toByteArray())
-        val connected = user != null && code != null && stateMatches && slackConnectService.complete(user.id!!, code)
-        return backToAccount(if (connected) "connected" else "failed")
+        val stateMatches = expected != null && MessageDigest.isEqual(expected.toByteArray(), request.state.toByteArray())
+        val connected = stateMatches && slackConnectService.complete(user.id!!, request.code)
+        return ResponseEntity.ok(mapOf("connected" to connected))
     }
 
     private fun backToAccount(status: String): ResponseEntity<Void> =
@@ -77,3 +101,5 @@ class SlackConnectionController(
         const val STATE_ATTRIBUTE = "slackConnectState"
     }
 }
+
+data class CompleteSlackConnectRequest(val code: String, val state: String)

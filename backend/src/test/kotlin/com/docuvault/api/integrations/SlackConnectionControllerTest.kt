@@ -18,7 +18,10 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.core.userdetails.User as SpringUser
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver
+import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
@@ -61,18 +64,32 @@ class SlackConnectionControllerTest {
     }
 
     @Test
-    fun `the callback links the account only with the state of this session`() {
-        val session = MockHttpSession().apply { setAttribute(SlackConnectionController.STATE_ATTRIBUTE, "state-1") }
-        mockMvc.perform(get("/integrations/slack/connect/callback").param("code", "c").param("state", "forged").session(session))
+    fun `the callback needs no session and hands Slack's code to the account page`() {
+        SecurityContextHolder.clearContext()
+        mockMvc.perform(get("/integrations/slack/connect/callback").param("code", "123.456.abc").param("state", "st-1"))
             .andExpect(status().isFound)
+            .andExpect(header().string("Location", "/account?slack=finish&code=123.456.abc&state=st-1#slack"))
+        mockMvc.perform(get("/integrations/slack/connect/callback").param("error", "access_denied"))
             .andExpect(header().string("Location", "/account?slack=failed#slack"))
+        assertTrue(completeCalls().isEmpty())
+    }
+
+    @Test
+    fun `completing links the account only with the state of this session`() {
+        val session = MockHttpSession().apply { setAttribute(SlackConnectionController.STATE_ATTRIBUTE, "state-1") }
+        mockMvc.perform(
+            post("/integrations/slack/connect/complete").session(session)
+                .contentType(MediaType.APPLICATION_JSON).content("""{"code":"c","state":"forged"}""")
+        ).andExpect(status().isOk).andExpect(jsonPath("$.connected").value(false))
         assertTrue(completeCalls().isEmpty())
         assertNull(session.getAttribute(SlackConnectionController.STATE_ATTRIBUTE))
 
         `when`(connect.complete(alice.id!!, "c")).thenReturn(true)
         session.setAttribute(SlackConnectionController.STATE_ATTRIBUTE, "state-2")
-        mockMvc.perform(get("/integrations/slack/connect/callback").param("code", "c").param("state", "state-2").session(session))
-            .andExpect(header().string("Location", "/account?slack=connected#slack"))
+        mockMvc.perform(
+            post("/integrations/slack/connect/complete").session(session)
+                .contentType(MediaType.APPLICATION_JSON).content("""{"code":"c","state":"state-2"}""")
+        ).andExpect(jsonPath("$.connected").value(true))
         assertEquals(1, completeCalls().size)
     }
 

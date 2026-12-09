@@ -1,5 +1,5 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
@@ -971,6 +971,7 @@ export class AccountComponent implements OnInit {
   protected capabilities = inject(CapabilitiesService);
   private slackConnections = inject(SlackConnectionService);
   private route = inject(ActivatedRoute);
+  private router = inject(Router);
 
   readonly slackConnectUrl = this.slackConnections.connectUrl;
   slackConnection = signal<SlackConnection | null>(null);
@@ -1003,9 +1004,31 @@ export class AccountComponent implements OnInit {
     unavailable: { ok: false, text: 'Connecting Slack is not set up on this installation yet.' }
   };
 
-  /** Also shows the outcome when Sign in with Slack sends the browser back here. */
+  /**
+   * Also finishes Sign in with Slack: Slack's code arrives here as ?slack=finish&code&state,
+   * because only this page's own request carries the session that started it.
+   */
   private loadSlackConnection(): void {
-    const result = this.route.snapshot.queryParamMap.get('slack');
+    const params = this.route.snapshot.queryParamMap;
+    const code = params.get('code');
+    const state = params.get('state');
+    if (params.get('slack') === 'finish' && code && state) {
+      this.slackBusy.set(true);
+      this.slackConnections.complete(code, state).subscribe({
+        next: ({ connected }) => this.showSlackResult(connected ? 'connected' : 'failed'),
+        error: () => this.showSlackResult('failed')
+      });
+      return;
+    }
+    this.showSlackResult(params.get('slack'));
+  }
+
+  /** Drops Slack's code from the address bar, shows the outcome and the current link. */
+  private showSlackResult(result: string | null): void {
+    this.slackBusy.set(false);
+    if (result) {
+      this.router.navigate([], { relativeTo: this.route, queryParams: { slack: result }, fragment: 'slack', replaceUrl: true });
+    }
     this.slackMessage.set(result ? AccountComponent.SLACK_RESULTS[result] ?? null : null);
     this.slackConnections.get().subscribe({
       next: (connection) => {
