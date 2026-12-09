@@ -115,8 +115,8 @@ class SyncScheduler(
         var skipped = 0
         var filesOnDisk = 0
 
-        Files.walk(repoPath)
-            .filter { it.isRegularFile() }
+        // Collected inside use {} so the walk's directory handles are closed even on an error.
+        Files.walk(repoPath).use { walk -> walk.filter { it.isRegularFile() }.toList() }
             .filter { !it.toString().contains("/.git/") }
             .forEach { filePath ->
                 filesOnDisk++

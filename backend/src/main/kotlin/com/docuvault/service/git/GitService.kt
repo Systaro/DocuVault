@@ -446,19 +446,23 @@ class GitService(
             return emptyList()
         }
 
-        return Files.list(targetDir)
-            .filter { !it.fileName.toString().startsWith(".git") }
-            .map { path ->
-                val relativePath = repoDir.relativize(path).toString()
-                FileNode(
-                    name = path.fileName.toString(),
-                    path = relativePath,
-                    isDirectory = Files.isDirectory(path),
-                    children = if (Files.isDirectory(path)) emptyList() else null
-                )
-            }
-            .sorted(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
-            .toList()
+        // The stream holds an open directory handle until it is closed; the file tree
+        // calls this once per folder, so an unclosed one ran prod out of file handles.
+        return Files.list(targetDir).use { entries ->
+            entries
+                .filter { !it.fileName.toString().startsWith(".git") }
+                .map { path ->
+                    val relativePath = repoDir.relativize(path).toString()
+                    FileNode(
+                        name = path.fileName.toString(),
+                        path = relativePath,
+                        isDirectory = Files.isDirectory(path),
+                        children = if (Files.isDirectory(path)) emptyList() else null
+                    )
+                }
+                .sorted(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                .toList()
+        }
     }
 
     fun getFileTree(space: Space): List<FileNode> {
