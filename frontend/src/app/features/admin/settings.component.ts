@@ -520,9 +520,10 @@ const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
 
           <div class="settings-card-body">
             <p class="card-note">
-              A preview appears only when the person who posted the link can open the document here, matched by
-              the email address of their Slack account. Channels shared with other organisations never show one.
-              Share links show what anyone with the link would see.
+              A preview appears only when the person who posted the link can open the document here: the person
+              who connected that Slack account under Account, or else the one whose login is their Slack email.
+              Channels shared with other organisations never show one. Share links show what anyone with the
+              link would see.
             </p>
 
             <ol class="setup-steps">
@@ -538,10 +539,15 @@ const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
               </li>
               <li>Install the app to your workspace.</li>
               <li>
-                Paste the <strong>Bot User OAuth Token</strong> (OAuth &amp; Permissions) and the
-                <strong>Signing Secret</strong> (Basic Information) below and save.
+                Paste the <strong>Bot User OAuth Token</strong> (OAuth &amp; Permissions) and, from
+                Basic Information, the <strong>Signing Secret</strong>, <strong>Client ID</strong> and
+                <strong>Client Secret</strong> below and save.
               </li>
             </ol>
+            <p class="form-hint manifest-hint">
+              With the client ID and secret, people whose Slack email differs from their login here
+              connect their Slack account under Account. Slack asks them to when they post a link.
+            </p>
 
             @if (slackManifest()) {
               <details class="manifest">
@@ -563,8 +569,21 @@ const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
               <input id="slackSigningSecret" type="password" [(ngModel)]="slackSigningSecret"
                      [placeholder]="slackSecretConfigured() ? 'Saved — type to replace' : 'From Basic Information'"
                      class="form-input" autocomplete="off" />
+            </div>
+
+            <div class="form-group">
+              <label for="slackClientId">Client ID</label>
+              <input id="slackClientId" type="text" [(ngModel)]="slackClientId"
+                     placeholder="From Basic Information" class="form-input" autocomplete="off" />
+            </div>
+
+            <div class="form-group">
+              <label for="slackClientSecret">Client secret</label>
+              <input id="slackClientSecret" type="password" [(ngModel)]="slackClientSecret"
+                     [placeholder]="slackClientSecretConfigured() ? 'Saved — type to replace' : 'From Basic Information'"
+                     class="form-input" autocomplete="off" />
               <p class="form-hint">
-                Both are stored encrypted. Requests from Slack are only accepted with a valid signature.
+                Token and secrets are stored encrypted. Requests from Slack are only accepted with a valid signature.
               </p>
             </div>
 
@@ -1179,6 +1198,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
   slackSigningSecret = '';
   slackTokenConfigured = signal(false);
   slackSecretConfigured = signal(false);
+  slackClientId = '';
+  slackClientSecret = '';
+  slackClientSecretConfigured = signal(false);
   slackManifest = signal('');
   slackRequestUrl = signal('');
   testingSlack = signal(false);
@@ -1300,6 +1322,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
         this.slackSecretConfigured.set(settings['slack.signing-secret']?.configured === true);
         this.slackBotToken = '';
         this.slackSigningSecret = '';
+        this.slackClientId = settings['slack.client-id']?.value || '';
+        this.slackClientSecretConfigured.set(settings['slack.client-secret']?.configured === true);
+        this.slackClientSecret = '';
         this.testEmailTo = '';
         this.loading.set(false);
       },
@@ -1448,7 +1473,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
     this.settingsService.updateSettings({
       // An empty field keeps what is stored; only typed values are sent.
       slackBotToken: this.slackBotToken || undefined,
-      slackSigningSecret: this.slackSigningSecret || undefined
+      slackSigningSecret: this.slackSigningSecret || undefined,
+      slackClientId: this.slackClientId.trim() || undefined,
+      slackClientSecret: this.slackClientSecret || undefined
     }).subscribe({
       next: () => {
         this.loadSettings();

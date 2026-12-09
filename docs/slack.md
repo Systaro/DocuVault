@@ -14,9 +14,11 @@ Everyone in a channel sees a preview, so what it may contain is decided by the
 person who posted the link:
 
 - **Documents and spaces** show their title, description and preview image only
-  when the poster can open them here. The poster is matched by the email address
-  of their Slack account; someone without an account here, or without access to
-  the space, gets no preview.
+  when the poster can open them here. The poster is the person who connected
+  that Slack account under **Account → Slack**, or else the one whose login here
+  is the email address of their Slack account. Someone matched by neither gets a
+  private message from Slack inviting them to connect, and no preview; someone
+  without access to the space gets no preview.
 - **Channels shared with another organisation** (Slack Connect) never show a
   preview of a document or space.
 - **While a link is still in the message box**, Slack asks before it knows the
@@ -58,21 +60,36 @@ workspace (or have someone who is).
    this installation answers that check before the secret is saved.
 3. **Install to Workspace** (under *Install App*) and allow the requested
    permissions.
-4. Copy the **Bot User OAuth Token** (`xoxb-…`, under *OAuth & Permissions*) and
-   the **Signing Secret** (under *Basic Information*) into the settings card and
-   click **Save Slack settings**. **Test connection** shows the workspace the
-   token belongs to.
+4. Copy the **Bot User OAuth Token** (`xoxb-…`, under *OAuth & Permissions*) and,
+   under *Basic Information*, the **Signing Secret**, **Client ID** and **Client
+   Secret** into the settings card and click **Save Slack settings**. **Test
+   connection** shows the workspace the token belongs to. Paste them into the
+   card directly rather than sending them anywhere else.
 5. Post a link to a document in a channel. The preview appears a second or two
    after the message.
+
+## Connecting a Slack account
+
+When someone's Slack email is not their login here (an alias, a second domain),
+they connect their Slack account once: **Account → Slack → Connect Slack** signs
+them in with Slack and stores the link. Slack offers the same page when they
+post a link it could not match. **Disconnect Slack** removes the link again.
+This needs the client ID and secret from step 4; without them the section is
+hidden and only the email match applies.
+
+An app created from an older manifest lacks the address Sign in with Slack returns
+to. Copy the manifest again and paste it under *App Manifest* in the app's
+settings, or add `https://<your host>/api/integrations/slack/connect/callback`
+under *OAuth & Permissions → Redirect URLs*.
 
 The app asks for these permissions: `links:read` and `links:write` to see and
 preview links to your domain, `users:read` and `users:read.email` to find the
 poster's account by email, and `files:write` to upload preview images. Images
 are uploaded without being shared to any channel.
 
-Both values are stored encrypted. They can also be set with the environment
-variables `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET`; a value saved in the
-settings card takes precedence.
+The token and both secrets are stored encrypted. They can also be set with the
+environment variables `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`
+and `SLACK_CLIENT_SECRET`; a value saved in the settings card takes precedence.
 
 ## Things to know
 

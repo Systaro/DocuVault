@@ -3,8 +3,10 @@ package com.docuvault.service.slack
 import com.docuvault.domain.space.ShareType
 import com.docuvault.domain.space.SharedLink
 import com.docuvault.domain.space.Space
+import com.docuvault.domain.user.SlackIdentity
 import com.docuvault.domain.user.User
 import com.docuvault.domain.user.UserRole
+import com.docuvault.infrastructure.repository.SlackIdentityRepository
 import com.docuvault.infrastructure.repository.SpaceRepository
 import com.docuvault.infrastructure.repository.UserRepository
 import com.docuvault.service.PermissionService
@@ -48,6 +50,8 @@ class SlackUnfurlServiceTest {
     private val permissions = mock(PermissionService::class.java)
     private val shares = mock(SharedLinkService::class.java)
     private val branding = mock(BrandingService::class.java)
+    private val identities = mock(SlackIdentityRepository::class.java)
+    private val connect = mock(SlackConnectService::class.java)
 
     /** Slack's answers by user id, and every call the service made. */
     private val slackEmails = mutableMapOf("UALICE" to "Alice@Example.com", "UBOB" to "bob@example.com")
@@ -88,7 +92,7 @@ class SlackUnfurlServiceTest {
     })
 
     private val service = SlackUnfurlService(
-        settings, slack, users, spaces, permissions, shares, DocumentPreviewService(gitService), branding, json,
+        settings, slack, users, spaces, permissions, shares, DocumentPreviewService(gitService), branding, json, identities, connect,
         mock(PlatformTransactionManager::class.java, Answer { inv ->
             if (inv.method.name == "getTransaction") SimpleTransactionStatus() else null
         }),
@@ -103,6 +107,8 @@ class SlackUnfurlServiceTest {
         `when`(branding.appName()).thenReturn("Acme Docs")
         `when`(users.findByEmail("alice@example.com")).thenReturn(alice)
         `when`(users.findByEmail("bob@example.com")).thenReturn(bob)
+        `when`(users.findById(alice.id!!)).thenReturn(java.util.Optional.of(alice))
+        `when`(connect.connectPageUrl()).thenReturn("https://docs.example.com/account?slack=connect#slack")
         `when`(spaces.findBySlugAndParentIsNull("handbook")).thenReturn(space)
         `when`(permissions.hasAccess(alice.id!!, space.id!!, alice.role)).thenReturn(true)
         `when`(permissions.hasAccess(bob.id!!, space.id!!, bob.role)).thenReturn(false)
@@ -119,7 +125,7 @@ class SlackUnfurlServiceTest {
     private fun event(url: String, user: String = "UALICE", source: String? = null, external: Boolean = false): JsonNode {
         val composer = if (source != null) ""","unfurl_id":"C1.123.abc","source":"$source"""" else ""
         return json.readTree(
-            """{"type":"event_callback","is_ext_shared_channel":$external,
+            """{"type":"event_callback","team_id":"T1","is_ext_shared_channel":$external,
                "event":{"type":"link_shared","channel":"C1","message_ts":"123.456","user":"$user"$composer,
                "links":[{"domain":"docs.example.com","url":"$url"}]}}"""
         )
@@ -233,6 +239,43 @@ class SlackUnfurlServiceTest {
     fun `links that are not to this install are not answered`() {
         assertNull(service.previewFor("https://elsewhere.example.org/spaces/handbook/doc?path=a.md", false, alice))
         service.unfurl(event("https://docs.example.com/spaces/missing/doc?path=a.md"))
+        assertTrue(unfurlCalls().isEmpty())
+    }
+
+    @Test
+    fun `a connected Slack account wins over a Slack email that matches no one`() {
+        slackEmails["UALIAS"] = "a.liddell@example.com"
+        `when`(identities.findBySlackTeamIdAndSlackUserId("T1", "UALIAS"))
+            .thenReturn(SlackIdentity(userId = alice.id!!, slackTeamId = "T1", slackUserId = "UALIAS"))
+
+        service.unfurl(event(docUrl, user = "UALIAS"))
+
+        assertTrue(blocks(unfurlCalls().single())[0].path("text").path("text").asText().contains("Q3 report"))
+        assertFalse(calls.any { it.first == "users.info" })
+    }
+
+    @Test
+    fun `a poster nobody recognises is invited to connect, without a preview`() {
+        `when`(connect.isAvailable()).thenReturn(true)
+        slackEmails["UCAROL"] = "carol@example.com"
+
+        service.unfurl(event(docUrl, user = "UCAROL"))
+
+        val unfurl = unfurlCalls().single()
+        assertEquals("https://docs.example.com/account?slack=connect#slack", unfurl["user_auth_url"])
+        assertTrue(unfurl["user_auth_message"]!!.contains("Connect Slack"))
+        assertEquals("{}", unfurl["unfurls"])
+    }
+
+    @Test
+    fun `no invitation when connecting is not set up, for a share link, or for a known poster without access`() {
+        slackEmails["UCAROL"] = "carol@example.com"
+        service.unfurl(event(docUrl, user = "UCAROL"))
+
+        `when`(connect.isAvailable()).thenReturn(true)
+        service.unfurl(event("https://docs.example.com/share/ffff", user = "UCAROL"))
+        service.unfurl(event(docUrl, user = "UBOB"))
+
         assertTrue(unfurlCalls().isEmpty())
     }
 }

@@ -2,6 +2,7 @@ package com.docuvault.service.slack
 
 import com.docuvault.domain.space.ShareType
 import com.docuvault.domain.user.User
+import com.docuvault.infrastructure.repository.SlackIdentityRepository
 import com.docuvault.infrastructure.repository.SpaceRepository
 import com.docuvault.infrastructure.repository.UserRepository
 import com.docuvault.infrastructure.repository.findByPath
@@ -27,7 +28,9 @@ import java.util.HexFormat
  * Everyone in a channel sees an unfurl, so what it may show is decided by the person
  * who posted the link, the way GitHub and Notion do it:
  * - a document or space shows its title, description and preview image only when the
- *   poster (matched by the email of their Slack account) can open it here;
+ *   poster can open it here. The poster is the account that connected their Slack
+ *   account (Sign in with Slack), otherwise the one with their Slack email; a poster
+ *   matched by neither is asked, privately, to connect;
  * - a channel shared with another organisation (Slack Connect) never gets that;
  * - while a link is still in the message box, Slack asks before the channel is known,
  *   so the preview shown there is built from the URL alone;
@@ -45,6 +48,8 @@ class SlackUnfurlService(
     private val documentPreviewService: DocumentPreviewService,
     private val brandingService: BrandingService,
     private val objectMapper: ObjectMapper,
+    private val slackIdentities: SlackIdentityRepository,
+    private val slackConnectService: SlackConnectService,
     transactionManager: PlatformTransactionManager,
     @Value("\${app.public-url}") private val publicUrl: String
 ) {
@@ -84,12 +89,16 @@ class SlackUnfurlService(
 
         val inComposer = event.path("source").asText() == "composer"
         val externalChannel = envelope.path("is_ext_shared_channel").asBoolean(false)
-        val poster = if (inComposer || externalChannel) null else posterAccount(token, event.path("user").asText())
+        val lookUpPoster = !inComposer && !externalChannel
+        val poster = if (lookUpPoster) posterAccount(token, envelope.path("team_id").asText(), event.path("user").asText()) else null
 
         val previews = readOnly.execute {
             urls.mapNotNull { url -> previewFor(url, inComposer, poster)?.let { url to it } }
         }.orEmpty()
-        if (previews.isNotEmpty()) send(token, event, previews)
+        // Someone we could not match gets a private invitation to connect their account.
+        val askToConnect = lookUpPoster && poster == null && slackConnectService.isAvailable() &&
+            urls.any { SlackLinks.parse(it, publicUrl).let { t -> t is LinkTarget.Document || t is LinkTarget.SpaceHome } }
+        if (previews.isNotEmpty() || askToConnect) send(token, event, previews, askToConnect)
     }
 
     fun previewFor(url: String, inComposer: Boolean, poster: User?): Preview? =
@@ -108,9 +117,15 @@ class SlackUnfurlService(
             }
         }
 
-    /** The DocuVault account behind a Slack user, matched by the email Slack has verified. */
-    private fun posterAccount(token: String, slackUserId: String): User? {
+    /**
+     * The account behind a Slack user: the one that connected this Slack account, else
+     * the one with the email Slack has verified for it.
+     */
+    private fun posterAccount(token: String, teamId: String, slackUserId: String): User? {
         if (slackUserId.isBlank()) return null
+        slackIdentities.findBySlackTeamIdAndSlackUserId(teamId, slackUserId)?.let { linked ->
+            return userRepository.findById(linked.userId).orElse(null)?.takeIf { it.enabled }
+        }
         val info = slackApi.call(token, "users.info", mapOf("user" to slackUserId))
         if (!info.isOk()) {
             log.info("Slack users.info failed for a link preview: {}", info.slackError())
@@ -159,17 +174,24 @@ class SlackUnfurlService(
         return Preview(summary.title ?: name, summary.description, context, image)
     }
 
-    private fun send(token: String, event: JsonNode, previews: List<Pair<String, Preview>>) {
+    private fun send(token: String, event: JsonNode, previews: List<Pair<String, Preview>>, askToConnect: Boolean) {
         val target = if (event.hasNonNull("unfurl_id") && event.hasNonNull("source")) {
             mapOf("unfurl_id" to event.path("unfurl_id").asText(), "source" to event.path("source").asText())
         } else {
             mapOf("channel" to event.path("channel").asText(), "ts" to event.path("message_ts").asText())
         }
         val images = previews.associate { (url, preview) -> url to preview.image?.let { imageBlock(token, it, preview.title) } }
+        val connectPrompt = if (!askToConnect) emptyMap() else {
+            val url = slackConnectService.connectPageUrl()
+            mapOf(
+                "user_auth_url" to url,
+                "user_auth_message" to "Connect your Slack account to ${appName()} to show previews of links you post: <$url|Connect Slack>"
+            )
+        }
 
         fun unfurl(withImages: Boolean) = slackApi.call(
             token, "chat.unfurl",
-            target + ("unfurls" to objectMapper.writeValueAsString(
+            target + connectPrompt + ("unfurls" to objectMapper.writeValueAsString(
                 previews.associate { (url, preview) -> url to mapOf("blocks" to blocks(url, preview, images[url].takeIf { withImages })) }
             ))
         )

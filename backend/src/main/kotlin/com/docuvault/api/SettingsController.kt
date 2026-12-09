@@ -92,6 +92,12 @@ class SettingsController(
         request.slackSigningSecret?.let {
             settingsService.set(SettingsService.SLACK_SIGNING_SECRET, it.trim(), encrypted = true)
         }
+        request.slackClientId?.let {
+            settingsService.set(SettingsService.SLACK_CLIENT_ID, it.trim())
+        }
+        request.slackClientSecret?.let {
+            settingsService.set(SettingsService.SLACK_CLIENT_SECRET, it.trim(), encrypted = true)
+        }
 
         return ResponseEntity.ok(mapOf("message" to "Settings updated successfully"))
     }
@@ -237,7 +243,9 @@ data class UpdateSettingsRequest(
     val pdfRenderUrl: String? = null,
     val pdfApiKey: String? = null,
     val slackBotToken: String? = null,
-    val slackSigningSecret: String? = null
+    val slackSigningSecret: String? = null,
+    val slackClientId: String? = null,
+    val slackClientSecret: String? = null
 )
 
 data class SlackManifestDto(

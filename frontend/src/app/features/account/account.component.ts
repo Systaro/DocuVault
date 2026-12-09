@@ -1,10 +1,13 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { BrandingService } from '../../core/branding/branding.service';
 import { ApiTokensService, ApiToken } from '../../core/api/api-tokens.service';
 import { UsersService } from '../../core/api/users.service';
+import { SlackConnection, SlackConnectionService } from '../../core/api/slack-connection.service';
+import { CapabilitiesService } from '../../core/capabilities/capabilities.service';
 import { LayoutComponent } from '../../shared/components/layout.component';
 import { NotificationSettingsComponent } from './notification-settings.component';
 import { SearchableSelectComponent, SelectOption } from '../../shared/components/searchable-select.component';
@@ -133,6 +136,49 @@ import { SearchableSelectComponent, SelectOption } from '../../shared/components
 
         <!-- Notifications Section -->
         <app-notification-settings></app-notification-settings>
+
+        <!-- Slack Section -->
+        @if (capabilities.slackConnect()) {
+          <div class="card slack-card" id="slack">
+            <div class="card-header">
+              <span translate="no" class="material-icons card-icon">forum</span>
+              <div>
+                <h2>Slack</h2>
+                <p>Links to {{ branding.appName() }} that you post in Slack show a preview of the document</p>
+              </div>
+            </div>
+            <div class="card-body">
+              @if (slackMessage(); as message) {
+                <div class="slack-message" [class.form-success]="message.ok" [class.form-error]="!message.ok">
+                  @if (message.ok) {
+                    <span translate="no" class="material-icons">check_circle</span>
+                  }
+                  {{ message.text }}
+                </div>
+              }
+              @if (slackConnection(); as connection) {
+                @if (connection.connected) {
+                  <p class="slack-status">
+                    Connected as <strong>{{ connection.slackName || 'your Slack account' }}</strong>.
+                    A preview shows only documents you can open here.
+                  </p>
+                  <button type="button" class="btn btn-secondary" (click)="disconnectSlack()" [disabled]="slackBusy()">
+                    <span translate="no" class="material-icons">link_off</span> Disconnect Slack
+                  </button>
+                } @else {
+                  <p class="slack-status">
+                    Connect your Slack account so that links you post show a preview. A preview shows only
+                    documents you can open here. Without a connection it only works when your Slack email is
+                    {{ authService.user()?.email }}.
+                  </p>
+                  <a class="btn btn-primary" [href]="slackConnectUrl">
+                    <span translate="no" class="material-icons">link</span> Connect Slack
+                  </a>
+                }
+              }
+            </div>
+          </div>
+        }
 
         <!-- API Tokens Section -->
         <div class="card">
@@ -465,6 +511,22 @@ import { SearchableSelectComponent, SelectOption } from '../../shared/components
       .material-icons {
         font-size: 20px;
       }
+    }
+
+    // Scrolled to after Sign in with Slack; keeps the title clear of the fixed top bar.
+    .slack-card {
+      scroll-margin-top: 80px;
+    }
+
+    .slack-status {
+      margin: 0 0 var(--spacing-md);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    .slack-message {
+      margin-bottom: var(--spacing-md);
     }
 
     .password-hint {
@@ -906,6 +968,14 @@ export class AccountComponent implements OnInit {
   readonly mcpConfig: string;
 
   protected branding = inject(BrandingService);
+  protected capabilities = inject(CapabilitiesService);
+  private slackConnections = inject(SlackConnectionService);
+  private route = inject(ActivatedRoute);
+
+  readonly slackConnectUrl = this.slackConnections.connectUrl;
+  slackConnection = signal<SlackConnection | null>(null);
+  slackMessage = signal<{ ok: boolean; text: string } | null>(null);
+  slackBusy = signal(false);
 
   constructor(
     public authService: AuthService,
@@ -924,6 +994,43 @@ export class AccountComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadTokens();
+    this.loadSlackConnection();
+  }
+
+  private static readonly SLACK_RESULTS: Record<string, { ok: boolean; text: string }> = {
+    connected: { ok: true, text: 'Your Slack account is connected.' },
+    failed: { ok: false, text: 'Slack did not confirm the connection. Please try again.' },
+    unavailable: { ok: false, text: 'Connecting Slack is not set up on this installation yet.' }
+  };
+
+  /** Also shows the outcome when Sign in with Slack sends the browser back here. */
+  private loadSlackConnection(): void {
+    const result = this.route.snapshot.queryParamMap.get('slack');
+    this.slackMessage.set(result ? AccountComponent.SLACK_RESULTS[result] ?? null : null);
+    this.slackConnections.get().subscribe({
+      next: (connection) => {
+        this.slackConnection.set(connection);
+        if (result || this.route.snapshot.fragment === 'slack') {
+          setTimeout(() => document.getElementById('slack')?.scrollIntoView({ block: 'start' }));
+        }
+      },
+      error: () => this.slackConnection.set(null)
+    });
+  }
+
+  disconnectSlack(): void {
+    this.slackBusy.set(true);
+    this.slackConnections.disconnect().subscribe({
+      next: () => {
+        this.slackConnection.update(c => c && { ...c, connected: false, slackName: null });
+        this.slackMessage.set({ ok: true, text: 'Your Slack account is disconnected.' });
+        this.slackBusy.set(false);
+      },
+      error: () => {
+        this.slackMessage.set({ ok: false, text: 'Could not disconnect Slack. Please try again.' });
+        this.slackBusy.set(false);
+      }
+    });
   }
 
   loadTokens(): void {

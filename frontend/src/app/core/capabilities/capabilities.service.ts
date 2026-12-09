@@ -16,12 +16,15 @@ export interface Capabilities {
   pdfRenderer: boolean;
   /** Word documents can be edited in the browser; url is where the editor's script lives. */
   office: { enabled: boolean; url: string | null };
+  /** Users can connect their Slack account for link previews. */
+  slackConnect?: boolean;
 }
 
 const FALLBACK: Capabilities = {
   ai: { enabled: false, chat: false, inbox: false, voice: false },
   pdfRenderer: false,
-  office: { enabled: false, url: null }
+  office: { enabled: false, url: null },
+  slackConnect: false
 };
 
 @Injectable({ providedIn: 'root' })
@@ -36,6 +39,7 @@ export class CapabilitiesService {
   pdfRenderer = computed(() => this.state().pdfRenderer);
   officeEditor = computed(() => this.state().office.enabled);
   officeUrl = computed(() => this.state().office.url);
+  slackConnect = computed(() => this.state().slackConnect === true);
 
   /**
    * Fetch capabilities once on app start. Safe to call multiple times; later

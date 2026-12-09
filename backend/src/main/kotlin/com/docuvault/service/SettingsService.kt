@@ -31,6 +31,8 @@ class SettingsService(
     @Value("\${pdf.api-key:}") private val defaultPdfApiKey: String,
     @Value("\${slack.bot-token:}") private val defaultSlackBotToken: String,
     @Value("\${slack.signing-secret:}") private val defaultSlackSigningSecret: String,
+    @Value("\${slack.client-id:}") private val defaultSlackClientId: String,
+    @Value("\${slack.client-secret:}") private val defaultSlackClientSecret: String,
     @Value("\${encryption.key}") private val encryptionKeySource: String
 ) {
     private val encryptionKey: SecretKeySpec by lazy {
@@ -85,6 +87,9 @@ class SettingsService(
         // Optional Slack app that unfurls links to this install (see SlackUnfurlService).
         const val SLACK_BOT_TOKEN = "slack.bot-token"
         const val SLACK_SIGNING_SECRET = "slack.signing-secret"
+        // For Sign in with Slack, which links a user's Slack account to their account here.
+        const val SLACK_CLIENT_ID = "slack.client-id"
+        const val SLACK_CLIENT_SECRET = "slack.client-secret"
     }
 
     fun get(key: String): String? {
@@ -155,6 +160,8 @@ class SettingsService(
 
     fun getSlackBotToken(): String = getOrDefault(SLACK_BOT_TOKEN, defaultSlackBotToken)
     fun getSlackSigningSecret(): String = getOrDefault(SLACK_SIGNING_SECRET, defaultSlackSigningSecret)
+    fun getSlackClientId(): String = getOrDefault(SLACK_CLIENT_ID, defaultSlackClientId)
+    fun getSlackClientSecret(): String = getOrDefault(SLACK_CLIENT_SECRET, defaultSlackClientSecret)
 
     // Get all settings with masked sensitive values
     fun getAllSettingsForDisplay(): Map<String, SettingValue> {
@@ -241,7 +248,13 @@ class SettingsService(
                 configured = (dbSettings[PDF_API_KEY]?.isNotBlank() == true) || defaultPdfApiKey.isNotBlank()
             ),
             SLACK_BOT_TOKEN to secretValue(dbSettings[SLACK_BOT_TOKEN], defaultSlackBotToken),
-            SLACK_SIGNING_SECRET to secretValue(dbSettings[SLACK_SIGNING_SECRET], defaultSlackSigningSecret)
+            SLACK_SIGNING_SECRET to secretValue(dbSettings[SLACK_SIGNING_SECRET], defaultSlackSigningSecret),
+            SLACK_CLIENT_ID to SettingValue(
+                value = dbSettings[SLACK_CLIENT_ID]?.takeIf { it.isNotBlank() } ?: defaultSlackClientId,
+                source = if (dbSettings[SLACK_CLIENT_ID]?.isNotBlank() == true) "database" else "environment",
+                masked = false
+            ),
+            SLACK_CLIENT_SECRET to secretValue(dbSettings[SLACK_CLIENT_SECRET], defaultSlackClientSecret)
         )
     }
 

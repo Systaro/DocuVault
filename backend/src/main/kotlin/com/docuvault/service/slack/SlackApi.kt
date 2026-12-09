@@ -16,15 +16,18 @@ import java.time.Duration
 class SlackApi(private val objectMapper: ObjectMapper) {
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
 
-    /** Slack answers HTTP 200 with `{"ok": false, "error": "…"}` when a call fails. */
-    fun call(token: String, method: String, params: Map<String, String> = emptyMap()): JsonNode {
+    /**
+     * Slack answers HTTP 200 with `{"ok": false, "error": "…"}` when a call fails.
+     * [token] is null for the calls that authenticate with the app's client secret instead.
+     */
+    fun call(token: String?, method: String, params: Map<String, String> = emptyMap()): JsonNode {
         val form = params.entries.joinToString("&") { (key, value) -> "${encode(key)}=${encode(value)}" }
-        val request = HttpRequest.newBuilder(URI.create("$BASE_URL/$method"))
+        val builder = HttpRequest.newBuilder(URI.create("$BASE_URL/$method"))
             .timeout(Duration.ofSeconds(20))
-            .header("Authorization", "Bearer $token")
             .header("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
             .POST(HttpRequest.BodyPublishers.ofString(form))
-            .build()
+        token?.let { builder.header("Authorization", "Bearer $it") }
+        val request = builder.build()
         val response = http.send(request, HttpResponse.BodyHandlers.ofString())
         if (response.statusCode() != 200) {
             return objectMapper.createObjectNode().put("ok", false).put("error", "http_${response.statusCode()}")

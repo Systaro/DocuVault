@@ -3,6 +3,7 @@ package com.docuvault.api
 import com.docuvault.config.OpenAIProvider
 import com.docuvault.office.OfficeSettings
 import com.docuvault.service.PdfRenderService
+import com.docuvault.service.slack.SlackConnectService
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
@@ -12,7 +13,8 @@ import org.springframework.web.bind.annotation.RestController
 class CapabilitiesController(
     private val openAIProvider: OpenAIProvider,
     private val pdfRenderService: PdfRenderService,
-    private val officeSettings: OfficeSettings
+    private val officeSettings: OfficeSettings,
+    private val slackConnectService: SlackConnectService
 ) {
     @GetMapping
     fun get(): CapabilitiesResponse {
@@ -29,7 +31,8 @@ class CapabilitiesController(
             office = OfficeCapabilities(
                 enabled = officeSettings.enabled,
                 url = officeSettings.url.takeIf { officeSettings.enabled }
-            )
+            ),
+            slackConnect = slackConnectService.isAvailable()
         )
     }
 }
@@ -37,7 +40,9 @@ class CapabilitiesController(
 data class CapabilitiesResponse(
     val ai: AiCapabilities,
     val pdfRenderer: Boolean = false,
-    val office: OfficeCapabilities = OfficeCapabilities(false, null)
+    val office: OfficeCapabilities = OfficeCapabilities(false, null),
+    /** Users can connect their Slack account for link previews (Account page). */
+    val slackConnect: Boolean = false
 )
 
 /** Word documents can be edited in the browser; [url] is where the editor's script lives. */

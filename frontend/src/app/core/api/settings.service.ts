@@ -27,6 +27,8 @@ export interface AppSettings {
   'pdf.api-key'?: SettingValue;
   'slack.bot-token'?: SettingValue;
   'slack.signing-secret'?: SettingValue;
+  'slack.client-id'?: SettingValue;
+  'slack.client-secret'?: SettingValue;
 }
 
 export interface UpdateSettingsRequest {
@@ -47,6 +49,8 @@ export interface UpdateSettingsRequest {
   pdfApiKey?: string;
   slackBotToken?: string;
   slackSigningSecret?: string;
+  slackClientId?: string;
+  slackClientSecret?: string;
 }
 
 export interface SlackManifest {
