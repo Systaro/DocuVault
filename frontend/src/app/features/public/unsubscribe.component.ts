@@ -20,7 +20,7 @@ import { BrandingService } from '../../core/branding/branding.service';
         } @else if (invalid()) {
           <h1>Link expired</h1>
           <p class="muted">This unsubscribe link is no longer valid. You can manage notifications from your account.</p>
-          <a class="btn btn-ghost" href="/account">Manage notifications</a>
+          <a class="btn btn-ghost" href="/account#notifications">Manage notifications</a>
         } @else if (done()) {
           <h1>Done</h1>
           <p class="muted">{{ done()!.message }}</p>
@@ -29,7 +29,7 @@ import { BrandingService } from '../../core/branding/branding.service';
               Also stop all {{ branding.appName() }} emails
             </button>
           }
-          <a class="btn btn-ghost" href="/account">Manage preferences</a>
+          <a class="btn btn-ghost" href="/account#notifications">Manage preferences</a>
         } @else {
           @if (info()!.spaceName) {
             <h1>Mute {{ info()!.spaceName }}?</h1>
@@ -49,7 +49,7 @@ import { BrandingService } from '../../core/branding/branding.service';
               {{ working() ? 'Working…' : 'Unsubscribe from all' }}
             </button>
           }
-          <a class="btn btn-ghost" href="/account">Manage preferences instead</a>
+          <a class="btn btn-ghost" href="/account#notifications">Manage preferences instead</a>
         }
 
         @if (error()) {

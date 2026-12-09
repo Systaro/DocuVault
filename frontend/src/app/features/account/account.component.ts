@@ -1,4 +1,5 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -8,9 +9,21 @@ import { ApiTokensService, ApiToken } from '../../core/api/api-tokens.service';
 import { UsersService } from '../../core/api/users.service';
 import { SlackConnection, SlackConnectionService } from '../../core/api/slack-connection.service';
 import { CapabilitiesService } from '../../core/capabilities/capabilities.service';
+import { PageTitleService } from '../../core/branding/page-title.service';
 import { LayoutComponent } from '../../shared/components/layout.component';
 import { NotificationSettingsComponent } from './notification-settings.component';
 import { SearchableSelectComponent, SelectOption } from '../../shared/components/searchable-select.component';
+
+type AccountTab = 'profile' | 'notifications' | 'slack' | 'tokens' | 'mcp';
+
+/** The page's sections; the open one is the URL fragment, so `/account#slack` links straight to it. */
+const ACCOUNT_TABS: { id: AccountTab; label: string; icon: string }[] = [
+  { id: 'profile', label: 'Profile', icon: 'person' },
+  { id: 'notifications', label: 'Notifications', icon: 'notifications' },
+  { id: 'slack', label: 'Slack', icon: 'forum' },
+  { id: 'tokens', label: 'API tokens', icon: 'key' },
+  { id: 'mcp', label: 'MCP server', icon: 'terminal' }
+];
 
 @Component({
   selector: 'app-account',
@@ -21,359 +34,391 @@ import { SearchableSelectComponent, SelectOption } from '../../shared/components
       <div class="account-page">
         <div class="account-header">
           <h1>Account</h1>
-          <p class="subtitle">Manage your profile and API access tokens</p>
+          <p class="subtitle">Your profile, notifications and the tools connected to your account</p>
         </div>
 
-        <!-- Profile Section -->
-        <div class="card">
-          <div class="card-header">
-            <span translate="no" class="material-icons card-icon">person</span>
-            <div>
-              <h2>Profile</h2>
-              <p>Your account information</p>
-            </div>
-          </div>
-          <div class="card-body">
-            <div class="profile-grid">
-              <div class="profile-field">
-                <label>Name</label>
-                <span>{{ authService.user()?.name }}</span>
-              </div>
-              <div class="profile-field">
-                <label>Email</label>
-                <span>{{ authService.user()?.email }}</span>
-              </div>
-              <div class="profile-field">
-                <label>Role</label>
-                <span class="role-badge">{{ authService.user()?.role?.replace('_', ' ') }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
+        <nav class="account-tabs" role="tablist" aria-label="Account sections" (keydown)="onTabKey($event)">
+          @for (t of tabs(); track t.id) {
+            <button
+              type="button"
+              role="tab"
+              class="account-tab"
+              [id]="'account-tab-' + t.id"
+              [class.active]="activeTab() === t.id"
+              [attr.aria-selected]="activeTab() === t.id"
+              aria-controls="account-panel"
+              [tabIndex]="activeTab() === t.id ? 0 : -1"
+              (click)="selectTab(t.id)"
+            >
+              <span translate="no" class="material-icons">{{ t.icon }}</span>
+              {{ t.label }}
+            </button>
+          }
+        </nav>
 
-        <!-- Change Password Section -->
-        <div class="card">
-          <div class="card-header">
-            <span translate="no" class="material-icons card-icon">lock</span>
-            <div>
-              <h2>Change Password</h2>
-              <p>Update your account password</p>
-            </div>
-          </div>
-          <div class="card-body">
-            <form (ngSubmit)="changePassword()" class="password-form">
-              <div class="form-group">
-                <label for="currentPassword">Current Password</label>
-                <div class="password-input-wrapper">
-                  <input
-                    [type]="showCurrentPassword() ? 'text' : 'password'"
-                    id="currentPassword"
-                    [(ngModel)]="currentPassword"
-                    name="currentPassword"
-                    class="form-input full-width"
-                    placeholder="Enter current password"
-                    [disabled]="changingPassword()"
-                  />
-                  <button type="button" class="btn btn-ghost password-toggle" (click)="showCurrentPassword.set(!showCurrentPassword())">
-                    <span translate="no" class="material-icons">{{ showCurrentPassword() ? 'visibility_off' : 'visibility' }}</span>
-                  </button>
+        <div class="account-panel" id="account-panel" role="tabpanel" [attr.aria-labelledby]="'account-tab-' + activeTab()">
+          @switch (activeTab()) {
+            @case ('profile') {
+              <!-- Profile Section -->
+              <div class="card">
+                <div class="card-header">
+                  <span translate="no" class="material-icons card-icon">person</span>
+                  <div>
+                    <h2>Profile</h2>
+                    <p>Your account information</p>
+                  </div>
+                </div>
+                <div class="card-body">
+                  <div class="profile-grid">
+                    <div class="profile-field">
+                      <label>Name</label>
+                      <span>{{ authService.user()?.name }}</span>
+                    </div>
+                    <div class="profile-field">
+                      <label>Email</label>
+                      <span>{{ authService.user()?.email }}</span>
+                    </div>
+                    <div class="profile-field">
+                      <label>Role</label>
+                      <span class="role-badge">{{ authService.user()?.role?.replace('_', ' ') }}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
-              <div class="form-group">
-                <label for="newPassword">New Password</label>
-                <div class="password-input-wrapper">
-                  <input
-                    [type]="showNewPassword() ? 'text' : 'password'"
-                    id="newPassword"
-                    [(ngModel)]="newPassword"
-                    name="newPassword"
-                    class="form-input full-width"
-                    placeholder="Enter new password"
-                    [disabled]="changingPassword()"
-                  />
-                  <button type="button" class="btn btn-ghost password-toggle" (click)="showNewPassword.set(!showNewPassword())">
-                    <span translate="no" class="material-icons">{{ showNewPassword() ? 'visibility_off' : 'visibility' }}</span>
-                  </button>
-                </div>
-              </div>
-              <div class="form-group">
-                <label for="confirmPassword">Confirm New Password</label>
-                <div class="password-input-wrapper">
-                  <input
-                    [type]="showNewPassword() ? 'text' : 'password'"
-                    id="confirmPassword"
-                    [(ngModel)]="confirmPassword"
-                    name="confirmPassword"
-                    class="form-input full-width"
-                    placeholder="Confirm new password"
-                    [disabled]="changingPassword()"
-                  />
-                </div>
-              </div>
-              <p class="password-hint">Min 8 characters, with uppercase, lowercase, digit, and special character (&#64;$!%*?&amp;-_#)</p>
-              @if (passwordError()) {
-                <div class="form-error">{{ passwordError() }}</div>
-              }
-              @if (passwordSuccess()) {
-                <div class="form-success">
-                  <span translate="no" class="material-icons">check_circle</span>
-                  {{ passwordSuccess() }}
-                </div>
-              }
-              <button
-                type="submit"
-                class="btn btn-primary"
-                [disabled]="!currentPassword || !newPassword || !confirmPassword || changingPassword()"
-              >
-                @if (changingPassword()) {
-                  <span translate="no" class="material-icons animate-spin">sync</span>
-                }
-                Change Password
-              </button>
-            </form>
-          </div>
-        </div>
 
-        <!-- Notifications Section -->
-        <app-notification-settings></app-notification-settings>
-
-        <!-- Slack Section -->
-        @if (capabilities.slackConnect()) {
-          <div class="card slack-card" id="slack">
-            <div class="card-header">
-              <span translate="no" class="material-icons card-icon">forum</span>
-              <div>
-                <h2>Slack</h2>
-                <p>Links to {{ branding.appName() }} that you post in Slack show a preview of the document</p>
+              <!-- Change Password Section -->
+              <div class="card">
+                <div class="card-header">
+                  <span translate="no" class="material-icons card-icon">lock</span>
+                  <div>
+                    <h2>Change Password</h2>
+                    <p>Update your account password</p>
+                  </div>
+                </div>
+                <div class="card-body">
+                  <form (ngSubmit)="changePassword()" class="password-form">
+                    <div class="form-group">
+                      <label for="currentPassword">Current Password</label>
+                      <div class="password-input-wrapper">
+                        <input
+                          [type]="showCurrentPassword() ? 'text' : 'password'"
+                          id="currentPassword"
+                          [(ngModel)]="currentPassword"
+                          name="currentPassword"
+                          class="form-input full-width"
+                          placeholder="Enter current password"
+                          [disabled]="changingPassword()"
+                        />
+                        <button type="button" class="btn btn-ghost password-toggle" (click)="showCurrentPassword.set(!showCurrentPassword())">
+                          <span translate="no" class="material-icons">{{ showCurrentPassword() ? 'visibility_off' : 'visibility' }}</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="form-group">
+                      <label for="newPassword">New Password</label>
+                      <div class="password-input-wrapper">
+                        <input
+                          [type]="showNewPassword() ? 'text' : 'password'"
+                          id="newPassword"
+                          [(ngModel)]="newPassword"
+                          name="newPassword"
+                          class="form-input full-width"
+                          placeholder="Enter new password"
+                          [disabled]="changingPassword()"
+                        />
+                        <button type="button" class="btn btn-ghost password-toggle" (click)="showNewPassword.set(!showNewPassword())">
+                          <span translate="no" class="material-icons">{{ showNewPassword() ? 'visibility_off' : 'visibility' }}</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="form-group">
+                      <label for="confirmPassword">Confirm New Password</label>
+                      <div class="password-input-wrapper">
+                        <input
+                          [type]="showNewPassword() ? 'text' : 'password'"
+                          id="confirmPassword"
+                          [(ngModel)]="confirmPassword"
+                          name="confirmPassword"
+                          class="form-input full-width"
+                          placeholder="Confirm new password"
+                          [disabled]="changingPassword()"
+                        />
+                      </div>
+                    </div>
+                    <p class="password-hint">Min 8 characters, with uppercase, lowercase, digit, and special character (&#64;$!%*?&amp;-_#)</p>
+                    @if (passwordError()) {
+                      <div class="form-error">{{ passwordError() }}</div>
+                    }
+                    @if (passwordSuccess()) {
+                      <div class="form-success">
+                        <span translate="no" class="material-icons">check_circle</span>
+                        {{ passwordSuccess() }}
+                      </div>
+                    }
+                    <button
+                      type="submit"
+                      class="btn btn-primary"
+                      [disabled]="!currentPassword || !newPassword || !confirmPassword || changingPassword()"
+                    >
+                      @if (changingPassword()) {
+                        <span translate="no" class="material-icons animate-spin">sync</span>
+                      }
+                      Change Password
+                    </button>
+                  </form>
+                </div>
               </div>
-            </div>
-            <div class="card-body">
-              @if (slackMessage(); as message) {
-                <div class="slack-message" [class.form-success]="message.ok" [class.form-error]="!message.ok">
-                  @if (message.ok) {
-                    <span translate="no" class="material-icons">check_circle</span>
+
+            }
+
+            @case ('notifications') {
+              <app-notification-settings></app-notification-settings>
+            }
+
+            @case ('slack') {
+              <div class="card">
+                <div class="card-header">
+                  <span translate="no" class="material-icons card-icon">forum</span>
+                  <div>
+                    <h2>Slack</h2>
+                    <p>Links to {{ branding.appName() }} that you post in Slack show a preview of the document</p>
+                  </div>
+                </div>
+                <div class="card-body">
+                  @if (slackMessage(); as message) {
+                    <div class="slack-message" [class.form-success]="message.ok" [class.form-error]="!message.ok">
+                      @if (message.ok) {
+                        <span translate="no" class="material-icons">check_circle</span>
+                      }
+                      {{ message.text }}
+                    </div>
                   }
-                  {{ message.text }}
-                </div>
-              }
-              @if (slackConnection(); as connection) {
-                @if (connection.connected) {
-                  <p class="slack-status">
-                    Connected as <strong>{{ connection.slackName || 'your Slack account' }}</strong>.
-                    A preview shows only documents you can open here.
-                  </p>
-                  <button type="button" class="btn btn-secondary" (click)="disconnectSlack()" [disabled]="slackBusy()">
-                    <span translate="no" class="material-icons">link_off</span> Disconnect Slack
-                  </button>
-                } @else {
-                  <p class="slack-status">
-                    Connect your Slack account so that links you post show a preview. A preview shows only
-                    documents you can open here. Without a connection it only works when your Slack email is
-                    {{ authService.user()?.email }}.
-                  </p>
-                  <a class="btn btn-primary" [href]="slackConnectUrl">
-                    <span translate="no" class="material-icons">link</span> Connect Slack
-                  </a>
-                }
-              }
-            </div>
-          </div>
-        }
-
-        <!-- API Tokens Section -->
-        <div class="card">
-          <div class="card-header">
-            <span translate="no" class="material-icons card-icon">key</span>
-            <div>
-              <h2>API Tokens</h2>
-              <p>Create tokens for scripts, CI and other integrations that cannot sign in through a browser</p>
-            </div>
-          </div>
-          <div class="card-body">
-            <!-- Create Token Form -->
-            <div class="create-token-form">
-              <div class="form-row">
-                <input
-                  type="text"
-                  [(ngModel)]="newTokenName"
-                  placeholder="Token name (e.g., Claude Code)"
-                  class="form-input"
-                  [disabled]="creating()"
-                />
-                <app-searchable-select
-                  class="expiry-select"
-                  [options]="tokenExpiryOptions"
-                  [(ngModel)]="newTokenExpiry"
-                  [searchable]="false"
-                />
-                <button
-                  class="btn btn-primary"
-                  (click)="createToken()"
-                  [disabled]="!newTokenName.trim() || creating()"
-                >
-                  @if (creating()) {
-                    <span translate="no" class="material-icons animate-spin">sync</span>
-                  } @else {
-                    <span translate="no" class="material-icons">add</span>
+                  @if (slackConnection(); as connection) {
+                    @if (connection.connected) {
+                      <p class="slack-status">
+                        Connected as <strong>{{ connection.slackName || 'your Slack account' }}</strong>.
+                        A preview shows only documents you can open here.
+                      </p>
+                      <button type="button" class="btn btn-secondary" (click)="disconnectSlack()" [disabled]="slackBusy()">
+                        <span translate="no" class="material-icons">link_off</span> Disconnect Slack
+                      </button>
+                    } @else {
+                      <p class="slack-status">
+                        Connect your Slack account so that links you post show a preview. A preview shows only
+                        documents you can open here. Without a connection it only works when your Slack email is
+                        {{ authService.user()?.email }}.
+                      </p>
+                      <a class="btn btn-primary" [href]="slackConnectUrl">
+                        <span translate="no" class="material-icons">link</span> Connect Slack
+                      </a>
+                    }
                   }
-                  Create Token
-                </button>
-              </div>
-              @if (createError()) {
-                <div class="form-error">{{ createError() }}</div>
-              }
-            </div>
-
-            <!-- New Token Display -->
-            @if (newToken()) {
-              <div class="new-token-display">
-                <div class="new-token-header">
-                  <span translate="no" class="material-icons">check_circle</span>
-                  <strong>Token created! Copy it now — it won't be shown again.</strong>
-                </div>
-                <div class="token-copy-row">
-                  <code class="token-value">{{ newToken() }}</code>
-                  <button class="btn btn-ghost" (click)="copyToken()" [title]="copied() ? 'Copied!' : 'Copy'">
-                    <span translate="no" class="material-icons">{{ copied() ? 'check' : 'content_copy' }}</span>
-                  </button>
                 </div>
               </div>
             }
 
-            <!-- Token List -->
-            @if (loading()) {
-              <div class="loading-state">
-                <span translate="no" class="material-icons animate-spin">sync</span>
-                Loading tokens...
-              </div>
-            } @else if (tokens().length === 0) {
-              <div class="empty-state">
-                <span translate="no" class="material-icons">vpn_key_off</span>
-                <p>No API tokens yet. Create one to get started.</p>
-              </div>
-            } @else {
-              <table class="token-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Token</th>
-                    <th>Created</th>
-                    <th>Last Used</th>
-                    <th>Expires</th>
-                    <th>Status</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (token of tokens(); track token.id) {
-                    <tr [class.revoked]="!token.isActive">
-                      <td class="token-name">{{ token.name }}</td>
-                      <td><code class="token-prefix">{{ token.prefix }}...</code></td>
-                      <td>{{ formatDate(token.createdAt) }}</td>
-                      <td>{{ token.lastUsedAt ? formatDate(token.lastUsedAt) : 'Never' }}</td>
-                      <td>{{ token.expiresAt ? formatDate(token.expiresAt) : 'Never' }}</td>
-                      <td>
-                        <span class="status-badge" [class.active]="token.isActive" [class.inactive]="!token.isActive">
-                          {{ token.isActive ? 'Active' : (token.revokedAt ? 'Revoked' : 'Expired') }}
-                        </span>
-                      </td>
-                      <td>
-                        @if (token.isActive) {
-                          <button class="btn btn-ghost btn-sm btn-danger" (click)="revokeToken(token.id)">
-                            Revoke
-                          </button>
+            @case ('tokens') {
+              <div class="card">
+                <div class="card-header">
+                  <span translate="no" class="material-icons card-icon">key</span>
+                  <div>
+                    <h2>API Tokens</h2>
+                    <p>Create tokens for scripts, CI and other integrations that cannot sign in through a browser</p>
+                  </div>
+                </div>
+                <div class="card-body">
+                  <!-- Create Token Form -->
+                  <div class="create-token-form">
+                    <div class="form-row">
+                      <input
+                        type="text"
+                        [(ngModel)]="newTokenName"
+                        placeholder="Token name (e.g., Claude Code)"
+                        class="form-input"
+                        [disabled]="creating()"
+                      />
+                      <app-searchable-select
+                        class="expiry-select"
+                        [options]="tokenExpiryOptions"
+                        [(ngModel)]="newTokenExpiry"
+                        [searchable]="false"
+                      />
+                      <button
+                        class="btn btn-primary"
+                        (click)="createToken()"
+                        [disabled]="!newTokenName.trim() || creating()"
+                      >
+                        @if (creating()) {
+                          <span translate="no" class="material-icons animate-spin">sync</span>
+                        } @else {
+                          <span translate="no" class="material-icons">add</span>
                         }
-                      </td>
-                    </tr>
+                        Create Token
+                      </button>
+                    </div>
+                    @if (createError()) {
+                      <div class="form-error">{{ createError() }}</div>
+                    }
+                  </div>
+
+                  <!-- New Token Display -->
+                  @if (newToken()) {
+                    <div class="new-token-display">
+                      <div class="new-token-header">
+                        <span translate="no" class="material-icons">check_circle</span>
+                        <strong>Token created! Copy it now — it won't be shown again.</strong>
+                      </div>
+                      <div class="token-copy-row">
+                        <code class="token-value">{{ newToken() }}</code>
+                        <button class="btn btn-ghost" (click)="copyToken()" [title]="copied() ? 'Copied!' : 'Copy'">
+                          <span translate="no" class="material-icons">{{ copied() ? 'check' : 'content_copy' }}</span>
+                        </button>
+                      </div>
+                    </div>
                   }
-                </tbody>
-              </table>
+
+                  <!-- Token List -->
+                  @if (loading()) {
+                    <div class="loading-state">
+                      <span translate="no" class="material-icons animate-spin">sync</span>
+                      Loading tokens...
+                    </div>
+                  } @else if (tokens().length === 0) {
+                    <div class="empty-state">
+                      <span translate="no" class="material-icons">vpn_key_off</span>
+                      <p>No API tokens yet. Create one to get started.</p>
+                    </div>
+                  } @else {
+                    <div class="token-table-wrap">
+                      <table class="token-table">
+                        <thead>
+                          <tr>
+                            <th>Name</th>
+                            <th>Token</th>
+                            <th>Created</th>
+                            <th>Last Used</th>
+                            <th>Expires</th>
+                            <th>Status</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (token of tokens(); track token.id) {
+                            <tr [class.revoked]="!token.isActive">
+                              <td class="token-name">{{ token.name }}</td>
+                              <td><code class="token-prefix">{{ token.prefix }}...</code></td>
+                              <td>{{ formatDate(token.createdAt) }}</td>
+                              <td>{{ token.lastUsedAt ? formatDate(token.lastUsedAt) : 'Never' }}</td>
+                              <td>{{ token.expiresAt ? formatDate(token.expiresAt) : 'Never' }}</td>
+                              <td>
+                                <span class="status-badge" [class.active]="token.isActive" [class.inactive]="!token.isActive">
+                                  {{ token.isActive ? 'Active' : (token.revokedAt ? 'Revoked' : 'Expired') }}
+                                </span>
+                              </td>
+                              <td>
+                                @if (token.isActive) {
+                                  <button class="btn btn-ghost btn-sm btn-danger" (click)="revokeToken(token.id)">
+                                    Revoke
+                                  </button>
+                                }
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+                </div>
+              </div>
+
             }
-          </div>
-        </div>
 
-        <!-- MCP Setup Instructions -->
-        <div class="card">
-          <div class="card-header">
-            <span translate="no" class="material-icons card-icon">terminal</span>
-            <div>
-              <h2>MCP Server</h2>
-              <p>Use {{ branding.appName() }} documentation directly in Claude Code, Claude Desktop or Cursor</p>
-            </div>
-          </div>
-          <div class="card-body">
-            <div class="mcp-explainer">
-              <p>
-                The <strong>Model Context Protocol (MCP)</strong> lets AI assistants like Claude access your documentation directly.
-                {{ branding.appName() }} runs the MCP server itself: add one URL to your client, approve the connection in your browser, done.
-                Nothing to install, no token to copy. Works with Claude Code on macOS, Linux and Windows.
-              </p>
-
-              <div class="mcp-capabilities">
-                <div class="capability-group">
-                  <h4><span translate="no" class="material-icons">search</span> Read &amp; Search</h4>
-                  <ul>
-                    <li><strong>search_documentation</strong> &mdash; semantic search across all docs</li>
-                    <li><strong>search_by_keyword</strong> &mdash; find docs by title or path</li>
-                    <li><strong>read_document</strong> &mdash; read the full content of any page</li>
-                    <li><strong>list_spaces</strong> / <strong>list_documents</strong> / <strong>list_directory</strong> &mdash; browse the doc tree</li>
-                    <li><strong>get_space_state</strong> &mdash; read the data interactive HTML pages store</li>
-                  </ul>
+            @case ('mcp') {
+              <div class="card">
+                <div class="card-header">
+                  <span translate="no" class="material-icons card-icon">terminal</span>
+                  <div>
+                    <h2>MCP Server</h2>
+                    <p>Use {{ branding.appName() }} documentation directly in Claude Code, Claude Desktop or Cursor</p>
+                  </div>
                 </div>
-                <div class="capability-group">
-                  <h4><span translate="no" class="material-icons">edit_note</span> Write &amp; Share</h4>
-                  <ul>
-                    <li><strong>create_document</strong> &mdash; create new pages</li>
-                    <li><strong>update_document</strong> &mdash; fully replace a document's content</li>
-                    <li><strong>edit_document</strong> &mdash; surgical find-and-replace that preserves all formatting</li>
-                    <li><strong>insert_in_document</strong> &mdash; add content at a specific location</li>
-                    <li><strong>share_document</strong> &mdash; create a public share link</li>
-                    <li><strong>upload_file</strong> / <strong>download_file</strong> &mdash; move images, PDFs and large files via a one-time URL</li>
-                  </ul>
+                <div class="card-body">
+                  <div class="mcp-explainer">
+                    <p>
+                      The <strong>Model Context Protocol (MCP)</strong> lets AI assistants like Claude access your documentation directly.
+                      {{ branding.appName() }} runs the MCP server itself: add one URL to your client, approve the connection in your browser, done.
+                      Nothing to install, no token to copy. Works with Claude Code on macOS, Linux and Windows.
+                    </p>
+
+                    <div class="mcp-capabilities">
+                      <div class="capability-group">
+                        <h4><span translate="no" class="material-icons">search</span> Read &amp; Search</h4>
+                        <ul>
+                          <li><strong>search_documentation</strong> &mdash; semantic search across all docs</li>
+                          <li><strong>search_by_keyword</strong> &mdash; find docs by title or path</li>
+                          <li><strong>read_document</strong> &mdash; read the full content of any page</li>
+                          <li><strong>list_spaces</strong> / <strong>list_documents</strong> / <strong>list_directory</strong> &mdash; browse the doc tree</li>
+                          <li><strong>get_space_state</strong> &mdash; read the data interactive HTML pages store</li>
+                        </ul>
+                      </div>
+                      <div class="capability-group">
+                        <h4><span translate="no" class="material-icons">edit_note</span> Write &amp; Share</h4>
+                        <ul>
+                          <li><strong>create_document</strong> &mdash; create new pages</li>
+                          <li><strong>update_document</strong> &mdash; fully replace a document's content</li>
+                          <li><strong>edit_document</strong> &mdash; surgical find-and-replace that preserves all formatting</li>
+                          <li><strong>insert_in_document</strong> &mdash; add content at a specific location</li>
+                          <li><strong>share_document</strong> &mdash; create a public share link</li>
+                          <li><strong>upload_file</strong> / <strong>download_file</strong> &mdash; move images, PDFs and large files via a one-time URL</li>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div class="mcp-note">
+                      <span translate="no" class="material-icons">info</span>
+                      <p>
+                        The assistant acts as you, with your permissions in each space. Edits use optimistic locking &mdash; if a document changes between reading and writing, the edit is safely rejected.
+                        Deleting documents is not available through MCP.
+                      </p>
+                    </div>
+                  </div>
+
+                  <h3 class="setup-heading">Claude Code</h3>
+                  <p class="setup-intro">
+                    Run this once. Then, in a session, open <code>/mcp</code>, pick <strong>docuvault</strong> and <strong>Authenticate</strong>: your browser opens {{ branding.appName() }} to approve the connection.
+                  </p>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>Terminal</span>
+                      <button class="btn btn-ghost btn-sm" (click)="copySnippet('command')" [title]="copiedSnippet() === 'command' ? 'Copied!' : 'Copy'">
+                        <span translate="no" class="material-icons">{{ copiedSnippet() === 'command' ? 'check' : 'content_copy' }}</span>
+                      </button>
+                    </div>
+                    <pre>{{ mcpCommand }}</pre>
+                  </div>
+
+                  <h3 class="setup-heading">Other clients</h3>
+                  <p class="setup-intro">
+                    Claude Desktop, Cursor and any client with HTTP transport and OAuth support take the same URL, for example in a project's <code>.mcp.json</code>:
+                  </p>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>.mcp.json</span>
+                      <button class="btn btn-ghost btn-sm" (click)="copySnippet('config')" [title]="copiedSnippet() === 'config' ? 'Copied!' : 'Copy'">
+                        <span translate="no" class="material-icons">{{ copiedSnippet() === 'config' ? 'check' : 'content_copy' }}</span>
+                      </button>
+                    </div>
+                    <pre>{{ mcpConfig }}</pre>
+                  </div>
+                  <p class="setup-note">
+                    For scripts and CI, where no browser is available, the same endpoint accepts an API token
+                    (tab <button type="button" class="tab-link" (click)="selectTab('tokens')">API tokens</button>) as a header:
+                    <code>--header "Authorization: Bearer dv_..."</code>
+                  </p>
                 </div>
               </div>
-
-              <div class="mcp-note">
-                <span translate="no" class="material-icons">info</span>
-                <p>
-                  The assistant acts as you, with your permissions in each space. Edits use optimistic locking &mdash; if a document changes between reading and writing, the edit is safely rejected.
-                  Deleting documents is not available through MCP.
-                </p>
-              </div>
-            </div>
-
-            <h3 class="setup-heading">Claude Code</h3>
-            <p class="setup-intro">
-              Run this once. Then, in a session, open <code>/mcp</code>, pick <strong>docuvault</strong> and <strong>Authenticate</strong>: your browser opens {{ branding.appName() }} to approve the connection.
-            </p>
-            <div class="code-block">
-              <div class="code-header">
-                <span>Terminal</span>
-                <button class="btn btn-ghost btn-sm" (click)="copySnippet('command')" [title]="copiedSnippet() === 'command' ? 'Copied!' : 'Copy'">
-                  <span translate="no" class="material-icons">{{ copiedSnippet() === 'command' ? 'check' : 'content_copy' }}</span>
-                </button>
-              </div>
-              <pre>{{ mcpCommand }}</pre>
-            </div>
-
-            <h3 class="setup-heading">Other clients</h3>
-            <p class="setup-intro">
-              Claude Desktop, Cursor and any client with HTTP transport and OAuth support take the same URL, for example in a project's <code>.mcp.json</code>:
-            </p>
-            <div class="code-block">
-              <div class="code-header">
-                <span>.mcp.json</span>
-                <button class="btn btn-ghost btn-sm" (click)="copySnippet('config')" [title]="copiedSnippet() === 'config' ? 'Copied!' : 'Copy'">
-                  <span translate="no" class="material-icons">{{ copiedSnippet() === 'config' ? 'check' : 'content_copy' }}</span>
-                </button>
-              </div>
-              <pre>{{ mcpConfig }}</pre>
-            </div>
-            <p class="setup-note">
-              For scripts and CI, where no browser is available, the same endpoint accepts an API token from above as a header:
-              <code>--header "Authorization: Bearer dv_..."</code>
-            </p>
-          </div>
+            }
+          }
         </div>
       </div>
     </app-layout>
@@ -400,6 +445,68 @@ import { SearchableSelectComponent, SelectOption } from '../../shared/components
         font-size: 15px;
         margin: 0;
       }
+    }
+
+    .account-tabs {
+      display: flex;
+      gap: var(--spacing-xs);
+      margin-bottom: var(--spacing-lg);
+      // The underline is a shadow, not a border: the active tab's own underline paints
+      // over it without reaching outside the strip, so the strip never scrolls vertically.
+      box-shadow: inset 0 -1px 0 var(--border);
+      // Only narrow screens scroll the strip, by swiping; the open tab is scrolled into view.
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+
+      &::-webkit-scrollbar {
+        display: none;
+      }
+    }
+
+    .account-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--spacing-xs);
+      padding: 10px 14px;
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-secondary);
+      font-size: 14px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: color var(--transition), border-color var(--transition);
+
+      .material-icons {
+        font-size: 18px;
+      }
+
+      &:hover {
+        color: var(--text-primary);
+      }
+
+      &.active {
+        color: var(--primary-dark);
+        border-bottom-color: var(--primary);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: -2px;
+        border-radius: var(--radius-sm);
+      }
+    }
+
+    .tab-link {
+      padding: 0;
+      background: none;
+      border: none;
+      font: inherit;
+      color: var(--primary-dark);
+      cursor: pointer;
+      text-decoration: underline;
     }
 
     .card {
@@ -511,11 +618,6 @@ import { SearchableSelectComponent, SelectOption } from '../../shared/components
       .material-icons {
         font-size: 20px;
       }
-    }
-
-    // Scrolled to after Sign in with Slack; keeps the title clear of the fixed top bar.
-    .slack-card {
-      scroll-margin-top: 80px;
     }
 
     .slack-status {
@@ -638,6 +740,21 @@ import { SearchableSelectComponent, SelectOption } from '../../shared/components
       .material-icons {
         font-size: 40px;
         opacity: 0.4;
+      }
+    }
+
+    .token-table-wrap {
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
+
+      &::-webkit-scrollbar {
+        height: 6px;
+      }
+
+      &::-webkit-scrollbar-thumb {
+        background: var(--border);
+        border-radius: 3px;
       }
     }
 
@@ -921,8 +1038,18 @@ import { SearchableSelectComponent, SelectOption } from '../../shared/components
         width: 100%;
       }
 
-      .expiry-select {
-        flex: 1 1 auto;
+      app-searchable-select.expiry-select {
+        flex: 0 0 auto;
+        width: 100%;
+      }
+
+      .form-row .btn {
+        justify-content: center;
+        width: 100%;
+      }
+
+      .token-table {
+        white-space: nowrap;
       }
 
       .token-table {
@@ -973,6 +1100,15 @@ export class AccountComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
 
+  private pageTitle = inject(PageTitleService);
+
+  /** Slack is listed only where connecting it is set up. */
+  readonly tabs = computed(() => ACCOUNT_TABS.filter(t => t.id !== 'slack' || this.capabilities.slackConnect()));
+  private requestedTab = signal<AccountTab>('profile');
+  readonly activeTab = computed<AccountTab>(() =>
+    this.tabs().some(t => t.id === this.requestedTab()) ? this.requestedTab() : 'profile'
+  );
+
   readonly slackConnectUrl = this.slackConnections.connectUrl;
   slackConnection = signal<SlackConnection | null>(null);
   slackMessage = signal<{ ok: boolean; text: string } | null>(null);
@@ -991,6 +1127,30 @@ export class AccountComponent implements OnInit {
         docuvault: { type: 'http', url: this.mcpUrl }
       }
     }, null, 2);
+
+    this.route.fragment.pipe(takeUntilDestroyed()).subscribe(fragment => {
+      const tab = ACCOUNT_TABS.find(t => t.id === fragment)?.id ?? 'profile';
+      this.requestedTab.set(tab);
+      this.pageTitle.set(ACCOUNT_TABS.find(t => t.id === tab)?.label, 'Account');
+      setTimeout(() => document.getElementById('account-tab-' + this.activeTab())?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    });
+  }
+
+  selectTab(tab: AccountTab): void {
+    this.router.navigate([], { relativeTo: this.route, fragment: tab, replaceUrl: true });
+  }
+
+  /** Arrow keys, Home and End move between tabs, as in any tablist. */
+  onTabKey(event: KeyboardEvent): void {
+    const ids = this.tabs().map(t => t.id);
+    const current = ids.indexOf(this.activeTab());
+    const moves: Record<string, number> = { ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: ids.length - 1 };
+    const target = moves[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    const tab = ids[(target + ids.length) % ids.length];
+    this.selectTab(tab);
+    setTimeout(() => document.getElementById('account-tab-' + tab)?.focus());
   }
 
   ngOnInit(): void {
@@ -1031,12 +1191,7 @@ export class AccountComponent implements OnInit {
     }
     this.slackMessage.set(result ? AccountComponent.SLACK_RESULTS[result] ?? null : null);
     this.slackConnections.get().subscribe({
-      next: (connection) => {
-        this.slackConnection.set(connection);
-        if (result || this.route.snapshot.fragment === 'slack') {
-          setTimeout(() => document.getElementById('slack')?.scrollIntoView({ block: 'start' }));
-        }
-      },
+      next: (connection) => this.slackConnection.set(connection),
       error: () => this.slackConnection.set(null)
     });
   }
