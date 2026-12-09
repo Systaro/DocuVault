@@ -37,6 +37,7 @@ class McpService(
         - Pushed to a space's repository from outside DocuVault? Call sync_space so it shows up now; otherwise the scheduled sync picks it up within the space's sync interval.
         - Call read_document before edit_document or insert_in_document and pass its contentHash; the edit is rejected if the document changed in between.
         - Document content moves inline for text. For binary files (images, PDF, Office) and for large files use upload_file / download_file: they return a one-time URL and a curl command you run in the shell, so the bytes never pass through the conversation.
+        - Links to a document unfurl in Slack (share links also in Teams and the like) with the image an HTML document names in <meta property="og:image" content="...">. When you create or replace an HTML document, give it one: screenshot the rendered page in a headless browser (1200x630 for a screen layout, the first page for an A4 layout, after entrance animations finish), save it as a JPEG under 150 KB, upload it with upload_file next to the document (e.g. report.preview.jpg) and put that relative path in the tag. Prefer the file to a base64 data: URI, which every later read of the document would carry along. Without the tag the first PNG, JPEG, GIF or WebP image is used; SVG never shows.
         - Every call runs as the signed-in user with that user's permissions. Deleting documents is not offered here; use the web UI.
     """.trimIndent()
 

@@ -12,6 +12,7 @@ import com.docuvault.service.ShareAssetResolver
 import com.docuvault.service.SharedLinkService
 import com.docuvault.service.branding.BrandingService
 import com.docuvault.service.git.GitService
+import com.docuvault.service.preview.DocumentPreviewService
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -60,7 +61,8 @@ class PublicShareBinaryFileTest {
                 mock(ShareAccessTokenService::class.java),
                 mock(AnnotationService::class.java),
                 mock(ShareAssetResolver::class.java),
-                brandingService
+                brandingService,
+                DocumentPreviewService(gitService)
             )
         )
         .setControllerAdvice(GlobalExceptionHandler())

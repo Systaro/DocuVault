@@ -15,6 +15,7 @@ import com.docuvault.service.branding.BrandingService
 import com.docuvault.service.git.FileNode
 import com.docuvault.service.git.GitService
 import com.docuvault.service.HtmlPreviewInjection
+import com.docuvault.service.preview.DocumentPreviewService
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.commonmark.parser.Parser
@@ -30,7 +31,6 @@ import java.net.URLDecoder
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.util.Base64
 import java.util.UUID
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -45,7 +45,8 @@ class PublicShareController(
     private val shareAccessTokenService: ShareAccessTokenService,
     private val annotationService: AnnotationService,
     private val shareAssetResolver: ShareAssetResolver,
-    private val brandingService: BrandingService
+    private val brandingService: BrandingService,
+    private val documentPreviewService: DocumentPreviewService
 ) {
     @GetMapping("/{token}")
     fun getMetadata(@PathVariable token: String, request: HttpServletRequest): ResponseEntity<SharedFileMetadataDto> {
@@ -86,53 +87,19 @@ class PublicShareController(
 
     private data class OgMetadata(val title: String?, val description: String?, val imageUrl: String?)
 
-    /**
-     * The text of a shared Markdown or HTML file, the only kinds the link preview reads.
-     * Any other file is left unread: decoding an image or a Word document as UTF-8
-     * throws, and that turned every such share into an error page.
-     */
-    private fun previewText(link: SharedLink): String? {
-        if (link.shareType != ShareType.FILE) return null
-        if (link.filePath.substringAfterLast('.', "").lowercase() !in PREVIEW_TEXT_EXTENSIONS) return null
-        return try {
-            gitService.readFile(link.space, link.filePath)
-        } catch (_: CharacterCodingException) {
-            null
-        }
-    }
+    /** The text of a shared Markdown or HTML file; every other share has none. */
+    private fun previewText(link: SharedLink): String? =
+        if (link.shareType == ShareType.FILE) documentPreviewService.text(link.space, link.filePath) else null
 
     private fun extractOgMetadata(link: SharedLink, request: HttpServletRequest): OgMetadata {
-        val content = previewText(link) ?: return OgMetadata(null, null, null)
-        val ext = link.filePath.substringAfterLast('.', "").lowercase()
-        val isMarkdown = ext in listOf("md", "markdown")
-        val isHtml = ext in listOf("html", "htm")
-
-        val title = when {
-            isMarkdown -> Regex("^#\\s+(.+)$", RegexOption.MULTILINE).find(content)?.groupValues?.get(1)?.trim()
-            isHtml -> Regex("<h1[^>]*>(.*?)</h1>", RegexOption.IGNORE_CASE).find(content)?.groupValues?.get(1)
-                ?.replace(Regex("<[^>]+>"), "")?.decodeHtmlEntities()?.trim()
-            else -> null
-        }
-
-        val description = when {
-            isMarkdown -> extractMarkdownDescription(content)
-            isHtml -> extractHtmlDescription(content)
-            else -> null
-        }
+        if (link.shareType != ShareType.FILE) return OgMetadata(null, null, null)
+        val summary = documentPreviewService.summary(link.space, link.filePath)
 
         val scheme = request.getHeader("X-Forwarded-Proto") ?: request.scheme
         val host = request.getHeader("X-Forwarded-Host") ?: request.getHeader("Host") ?: request.serverName
-        val apiBase = "$scheme://$host/api/shared/${link.token}"
+        val imageUrl = summary.imageSource?.let { "$scheme://$host/api/shared/${link.token}/og-image" }
 
-        // Check if there's any image at all (including base64)
-        val hasImage = when {
-            isMarkdown -> Regex("!\\[.*?]\\(.+?\\)").containsMatchIn(content)
-            isHtml -> Regex("<img[^>]+src=[\"'][^\"']+[\"']", RegexOption.IGNORE_CASE).containsMatchIn(content)
-            else -> false
-        }
-        val imageUrl = if (hasImage) "$apiBase/og-image" else null
-
-        return OgMetadata(title, description, imageUrl)
+        return OgMetadata(summary.title, summary.description, imageUrl)
     }
 
     @PostMapping("/{token}/verify")
@@ -445,7 +412,8 @@ class PublicShareController(
         val shareUrl = "$scheme://$host/share/$token"
         val apiBase = "$scheme://$host/api/shared/$token"
 
-        val ogMeta = extractOgMetadata(link, request)
+        // Crawlers never unlock a password, so a protected document unfurls with its name only.
+        val ogMeta = if (link.isPasswordProtected()) OgMetadata(null, null, null) else extractOgMetadata(link, request)
         val title = ogMeta.title ?: link.filePath.substringAfterLast('/').substringBeforeLast('.')
         val ogTitle = "$title — $spaceName"
         val description = ogMeta.description ?: "$title - shared from $spaceName on $appName"
@@ -516,122 +484,23 @@ class PublicShareController(
         val link = sharedLinkService.findActiveByToken(token)
             ?: return ResponseEntity.notFound().build()
 
-        if (link.isPasswordProtected()) return ResponseEntity.notFound().build()
+        if (link.isPasswordProtected() || link.shareType != ShareType.FILE) return ResponseEntity.notFound().build()
 
-        val content = previewText(link)
-            ?: return ResponseEntity.notFound().build()
-
-        val ext = link.filePath.substringAfterLast('.', "").lowercase()
-        val fileDir = link.filePath.substringBeforeLast('/', "")
-
-        // Find first image src (including data: URIs)
-        val imgSrc = when (ext) {
-            "md", "markdown" -> Regex("!\\[.*?]\\((.+?)\\)").find(content)?.groupValues?.get(1)
-            "html", "htm" -> Regex("<img[^>]+src=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(content)?.groupValues?.get(1)
-            else -> null
-        } ?: return ResponseEntity.notFound().build()
-
-        // Base64 data URI — decode and serve
-        if (imgSrc.startsWith("data:")) {
-            val mimeMatch = Regex("data:([^;]+);base64,(.+)", RegexOption.DOT_MATCHES_ALL).find(imgSrc)
-                ?: return ResponseEntity.notFound().build()
-            val mimeType = mimeMatch.groupValues[1]
-            val base64Data = mimeMatch.groupValues[2].replace(Regex("\\s"), "")
-            val bytes = try { Base64.getDecoder().decode(base64Data) } catch (_: Exception) {
-                return ResponseEntity.notFound().build()
-            }
-            return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(mimeType))
-                .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePublic())
-                .body(bytes)
+        return when (val image = documentPreviewService.image(link.space, link.filePath)) {
+            is DocumentPreviewService.Image.Bytes -> ogImageResponse(image.mimeType, image.bytes)
+            is DocumentPreviewService.Image.External -> ResponseEntity.status(HttpStatus.FOUND)
+                .header("Location", image.url)
+                .build()
+            null -> ResponseEntity.notFound().build()
         }
-
-        // Relative file path — serve from repo
-        if (!imgSrc.startsWith("http://") && !imgSrc.startsWith("https://")) {
-            val resolved = if (fileDir.isNotEmpty()) "$fileDir/$imgSrc" else imgSrc
-            val normalized = Path.of(resolved).normalize().toString()
-            val repoPath = gitService.getContentRoot(link.space)
-            val filePath = repoPath.resolve(normalized).normalize()
-            if (!filePath.startsWith(repoPath.normalize()) || !Files.exists(filePath)) {
-                return ResponseEntity.notFound().build()
-            }
-            val mimeType = Files.probeContentType(filePath) ?: "image/png"
-            return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(mimeType))
-                .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePublic())
-                .body(Files.readAllBytes(filePath))
-        }
-
-        // External URL — redirect
-        return ResponseEntity.status(HttpStatus.FOUND)
-            .header("Location", imgSrc)
-            .build()
     }
 
-    private fun extractMarkdownDescription(content: String): String? {
-        // Skip headings, blank lines, images, and metadata — find first text paragraph
-        val lines = content.lines()
-        val paragraph = StringBuilder()
-        var inParagraph = false
-        for (line in lines) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) {
-                if (inParagraph) break
-                continue
-            }
-            if (trimmed.startsWith("#") || trimmed.startsWith("![") || trimmed.startsWith("---") || trimmed.startsWith("```")) {
-                if (inParagraph) break
-                continue
-            }
-            // Strip inline markdown formatting
-            paragraph.append(if (inParagraph) " " else "").append(trimmed)
-            inParagraph = true
-        }
-        if (paragraph.isEmpty()) return null
-        val text = paragraph.toString()
-            .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
-            .replace(Regex("\\*(.+?)\\*"), "$1")
-            .replace(Regex("\\[(.+?)]\\(.+?\\)"), "$1")
-            .replace(Regex("`(.+?)`"), "$1")
-        return if (text.length > 300) text.substring(0, 297) + "..." else text
+    private fun ogImageResponse(mimeType: String, bytes: ByteArray): ResponseEntity<ByteArray> {
+        return ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType(mimeType))
+            .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePublic())
+            .body(bytes)
     }
-
-    private fun extractHtmlDescription(content: String): String? {
-        // Strip everything inside <head>, <script>, <style> tags first
-        val bodyContent = content
-            .replace(Regex("<head[^>]*>.*?</head>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
-            .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
-            .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "")
-
-        // Try <p> tags first, then fall back to any text-bearing element
-        val match = Regex("<p[^>]*>(.*?)</p>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .find(bodyContent)
-        val text = match?.groupValues?.get(1)
-            ?.replace(Regex("<[^>]+>"), "")
-            ?.replace(Regex("\\s+"), " ")
-            ?.decodeHtmlEntities()
-            ?.trim()
-            ?.takeIf { it.length > 20 }
-            // Fall back: strip all tags and take the first meaningful chunk of text
-            ?: bodyContent.replace(Regex("<[^>]+>"), " ")
-                .replace(Regex("\\s+"), " ")
-                .decodeHtmlEntities()
-                .trim()
-                .takeIf { it.length > 20 }
-            ?: return null
-
-        return if (text.length > 300) text.substring(0, 297) + "..." else text
-    }
-
-    private fun String.decodeHtmlEntities(): String = this
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&mdash;", "—")
-        .replace("&ndash;", "–")
-        .replace("&nbsp;", " ")
 
     private fun escapeHtml(text: String): String = text
         .replace("&", "&amp;")
@@ -914,10 +783,5 @@ class PublicShareController(
         val byExtension = getContentType(extension)
         if (byExtension != "application/octet-stream") return byExtension
         return Files.probeContentType(path) ?: "application/octet-stream"
-    }
-
-    private companion object {
-        /** File types whose text feeds the link preview (title, description, first image). */
-        val PREVIEW_TEXT_EXTENSIONS = setOf("md", "markdown", "html", "htm")
     }
 }
