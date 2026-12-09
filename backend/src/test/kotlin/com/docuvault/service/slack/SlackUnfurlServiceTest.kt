@@ -12,6 +12,7 @@ import com.docuvault.infrastructure.repository.UserRepository
 import com.docuvault.service.PermissionService
 import com.docuvault.service.SettingsService
 import com.docuvault.service.SharedLinkService
+import com.docuvault.service.SpaceLogoService
 import com.docuvault.service.branding.BrandingService
 import com.docuvault.service.git.GitService
 import com.docuvault.service.preview.DocumentPreviewService
@@ -52,6 +53,7 @@ class SlackUnfurlServiceTest {
     private val branding = mock(BrandingService::class.java)
     private val identities = mock(SlackIdentityRepository::class.java)
     private val connect = mock(SlackConnectService::class.java)
+    private val spaceLogos = mock(SpaceLogoService::class.java)
 
     /** Slack's answers by user id, and every call the service made. */
     private val slackEmails = mutableMapOf("UALICE" to "Alice@Example.com", "UBOB" to "bob@example.com")
@@ -92,7 +94,7 @@ class SlackUnfurlServiceTest {
     })
 
     private val service = SlackUnfurlService(
-        settings, slack, users, spaces, permissions, shares, DocumentPreviewService(gitService), branding, json, identities, connect,
+        settings, slack, users, spaces, permissions, shares, DocumentPreviewService(gitService, spaceLogos, branding), branding, json, identities, connect,
         mock(PlatformTransactionManager::class.java, Answer { inv ->
             if (inv.method.name == "getTransaction") SimpleTransactionStatus() else null
         }),
@@ -225,7 +227,37 @@ class SlackUnfurlServiceTest {
         Files.writeString(repo.resolve("reports/q3.html"), """<meta property="og:image" content="q3.webp"><h1>Q3</h1>""")
         Files.write(repo.resolve("reports/q3.webp"), byteArrayOf(4, 5, 6))
         service.unfurl(event(docUrl))
-        assertEquals("context", blocks(unfurlCalls().last())[1].path("type").asText())
+        val blocks = blocks(unfurlCalls().last())
+        assertEquals("context", blocks[1].path("type").asText())
+        assertEquals("F0PREVIEW", blocks[0].path("accessory").path("slack_file").path("id").asText())
+    }
+
+    @Test
+    fun `a document without a preview image shows the space's logo beside the text`() {
+        `when`(spaceLogos.load(space)).thenReturn(SpaceLogoService.Logo("image/png", byteArrayOf(7, 7, 7)))
+        Files.writeString(repo.resolve("reports/notes.md"), "# Notes\n\nWhat we decided on Monday.")
+        val url = "https://docs.example.com/spaces/handbook/doc?path=reports%2Fnotes.md"
+
+        service.unfurl(event(url))
+
+        val blocks = blocks(unfurlCalls().single(), url)
+        assertEquals(2, blocks.size())
+        val accessory = blocks[0].path("accessory")
+        assertEquals("F0PREVIEW", accessory.path("slack_file").path("id").asText())
+        assertEquals("Icon of Notes", accessory.path("alt_text").asText())
+        assertTrue(calls.single { it.first == "upload" }.second["filename"]!!.endsWith(".png"))
+    }
+
+    @Test
+    fun `a link to a space shows its name and icon`() {
+        `when`(spaceLogos.load(space)).thenReturn(SpaceLogoService.Logo("image/jpeg", byteArrayOf(8, 8, 8)))
+        val url = "https://docs.example.com/spaces/handbook"
+
+        service.unfurl(event(url))
+
+        val blocks = blocks(unfurlCalls().single(), url)
+        assertEquals("*<$url|Handbook>*", blocks[0].path("text").path("text").asText())
+        assertEquals("F0PREVIEW", blocks[0].path("accessory").path("slack_file").path("id").asText())
     }
 
     @Test

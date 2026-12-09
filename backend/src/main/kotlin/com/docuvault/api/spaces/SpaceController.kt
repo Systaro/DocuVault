@@ -18,6 +18,7 @@ import com.docuvault.infrastructure.repository.UserRepository
 import com.docuvault.service.AccessRequestResult
 import com.docuvault.service.AccessRequestService
 import com.docuvault.service.PermissionService
+import com.docuvault.service.SpaceLogoService
 import com.docuvault.service.SpaceMember
 import com.docuvault.service.TeamService
 import com.docuvault.service.git.GitLabService
@@ -37,7 +38,6 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
-import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import java.time.Instant
 import java.util.*
@@ -57,6 +57,7 @@ class SpaceController(
     private val permissionService: PermissionService,
     private val accessRequestService: AccessRequestService,
     private val s3Client: S3Client,
+    private val spaceLogoService: SpaceLogoService,
     @Value("\${minio.bucket}") private val logoBucket: String
 ) {
     private val logger = org.slf4j.LoggerFactory.getLogger(SpaceController::class.java)
@@ -714,30 +715,8 @@ class SpaceController(
     fun getLogo(@PathVariable id: UUID): ResponseEntity<ByteArray> {
         val space = spaceRepository.findById(id).orElse(null)
             ?: return ResponseEntity.notFound().build()
-
-        if (space.logoUrl == null) {
-            return ResponseEntity.notFound().build()
-        }
-
-        // Find the logo object by trying known extensions
-        for (ext in listOf("png", "jpg", "svg", "webp")) {
-            val key = "${space.id}.$ext"
-            try {
-                val response = s3Client.getObject(GetObjectRequest.builder().bucket(logoBucket).key(key).build())
-                val bytes = response.readAllBytes()
-                val contentType = when (ext) {
-                    "png" -> MediaType.IMAGE_PNG
-                    "jpg" -> MediaType.IMAGE_JPEG
-                    "svg" -> MediaType.valueOf("image/svg+xml")
-                    "webp" -> MediaType.valueOf("image/webp")
-                    else -> MediaType.APPLICATION_OCTET_STREAM
-                }
-                return ResponseEntity.ok().contentType(contentType).body(bytes)
-            } catch (_: Exception) {
-                continue
-            }
-        }
-        return ResponseEntity.notFound().build()
+        val logo = spaceLogoService.load(space) ?: return ResponseEntity.notFound().build()
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(logo.mimeType)).body(logo.bytes)
     }
 
     @DeleteMapping("/{id}/logo")
@@ -756,7 +735,7 @@ class SpaceController(
         }
 
         // Delete all possible logo files
-        for (ext in listOf("png", "jpg", "svg", "webp")) {
+        for ((ext, _) in SpaceLogoService.TYPES) {
             try { s3Client.deleteObject(DeleteObjectRequest.builder().bucket(logoBucket).key("${space.id}.$ext").build()) } catch (_: Exception) {}
         }
 

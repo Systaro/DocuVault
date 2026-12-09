@@ -10,6 +10,7 @@ import com.docuvault.service.AnnotationService
 import com.docuvault.service.ShareAccessTokenService
 import com.docuvault.service.ShareAssetResolver
 import com.docuvault.service.SharedLinkService
+import com.docuvault.service.SpaceLogoService
 import com.docuvault.service.branding.BrandingService
 import com.docuvault.service.git.GitService
 import com.docuvault.service.preview.DocumentPreviewService
@@ -62,7 +63,7 @@ class PublicShareBinaryFileTest {
                 mock(AnnotationService::class.java),
                 mock(ShareAssetResolver::class.java),
                 brandingService,
-                DocumentPreviewService(gitService)
+                DocumentPreviewService(gitService, mock(SpaceLogoService::class.java), brandingService)
             )
         )
         .setControllerAdvice(GlobalExceptionHandler())

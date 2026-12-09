@@ -32,6 +32,11 @@ page's own `<meta name="description">` or its first paragraph. The image is the
 one the document names in `<meta property="og:image" content="…">`, otherwise its
 first PNG, JPEG or GIF image. Slack shows no SVG.
 
+A document without such an image, and every link to a space, shows a small icon
+beside the text instead: the space's logo, else the logo of the space it sits
+in, else the installation's favicon (Admin → Branding), else the product icon.
+Here too only PNG, JPEG and GIF count, so an SVG or WebP logo is skipped.
+
 ## Giving a document a preview image
 
 Put a JPEG next to the document and name it in the page's head:

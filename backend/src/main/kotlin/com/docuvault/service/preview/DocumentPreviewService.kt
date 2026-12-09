@@ -1,8 +1,13 @@
 package com.docuvault.service.preview
 
 import com.docuvault.domain.space.Space
+import com.docuvault.service.SpaceLogoService
+import com.docuvault.service.branding.BrandingAssetKind
+import com.docuvault.service.branding.BrandingService
 import com.docuvault.service.git.GitService
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import software.amazon.awssdk.core.exception.SdkException
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -14,7 +19,12 @@ import java.nio.file.Path
  * so a document looks the same wherever its link is posted.
  */
 @Service
-class DocumentPreviewService(private val gitService: GitService) {
+class DocumentPreviewService(
+    private val gitService: GitService,
+    private val spaceLogoService: SpaceLogoService,
+    private val brandingService: BrandingService
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
 
     data class Summary(val title: String?, val description: String?, val imageSource: String?) {
         companion object {
@@ -70,6 +80,33 @@ class DocumentPreviewService(private val gitService: GitService) {
         return Image.Bytes(mimeType, Files.readAllBytes(file))
     }
 
+    /**
+     * The picture for a link to [space] or to a document in it that names no image of
+     * its own: the space's logo, else the logo of the nearest space above it, else the
+     * install's icon. Only PNG, JPEG and GIF count, the formats every link preview shows.
+     * Walks up the parent spaces, so call it inside a transaction.
+     */
+    fun icon(space: Space): Image.Bytes =
+        generateSequence(space) { it.parent }.firstNotNullOfOrNull(::spaceLogo) ?: installIcon() ?: APP_ICON
+
+    private fun spaceLogo(space: Space): Image.Bytes? = tolerant("the logo of space ${space.id}") {
+        spaceLogoService.load(space)?.takeIf { it.mimeType in RASTER_TYPES }?.let { Image.Bytes(it.mimeType, it.bytes) }
+    }
+
+    private fun installIcon(): Image.Bytes? = tolerant("the install's favicon") {
+        brandingService.loadAsset(BrandingAssetKind.FAVICON)
+            ?.takeIf { it.contentType in RASTER_TYPES }
+            ?.let { Image.Bytes(it.contentType, it.bytes) }
+    }
+
+    /** A logo that cannot be read leaves the next one in line, never a preview without a picture. */
+    private fun <T> tolerant(what: String, read: () -> T?): T? = try {
+        read()
+    } catch (e: SdkException) {
+        log.warn("Could not read {} for a link preview: {}", what, e.message)
+        null
+    }
+
     fun exists(space: Space, filePath: String): Boolean = resolve(space, filePath) != null
 
     /** A file inside the space's content, or null when it is missing or the path leads outside. */
@@ -85,6 +122,15 @@ class DocumentPreviewService(private val gitService: GitService) {
 
     companion object {
         val TEXT_EXTENSIONS = setOf("md", "markdown", "html", "htm")
+        private val RASTER_TYPES = setOf("image/png", "image/jpeg", "image/gif")
+
+        /** The product's own icon, the last fallback of [icon]. */
+        val APP_ICON: Image.Bytes by lazy {
+            val bytes = DocumentPreviewService::class.java.getResourceAsStream("/preview/app-icon.png")
+                ?.use { it.readAllBytes() }
+                ?: error("preview/app-icon.png is missing from the classpath")
+            Image.Bytes("image/png", bytes)
+        }
 
         fun extensionOf(filePath: String) = filePath.substringAfterLast('.', "").lowercase()
     }

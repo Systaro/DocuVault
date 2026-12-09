@@ -1,6 +1,7 @@
 package com.docuvault.service.slack
 
 import com.docuvault.domain.space.ShareType
+import com.docuvault.domain.space.Space
 import com.docuvault.domain.user.User
 import com.docuvault.infrastructure.repository.SlackIdentityRepository
 import com.docuvault.infrastructure.repository.SpaceRepository
@@ -30,7 +31,9 @@ import java.util.HexFormat
  * - a document or space shows its title, description and preview image only when the
  *   poster can open it here. The poster is the account that connected their Slack
  *   account (Sign in with Slack), otherwise the one with their Slack email; a poster
- *   matched by neither is asked, privately, to connect;
+ *   matched by neither is asked, privately, to connect. A document without an image
+ *   Slack can show, and every space, gets the space's icon as a thumbnail instead
+ *   (see [DocumentPreviewService.icon]);
  * - a channel shared with another organisation (Slack Connect) never gets that;
  * - while a link is still in the message box, Slack asks before the channel is known,
  *   so the preview shown there is built from the URL alone;
@@ -64,7 +67,14 @@ class SlackUnfurlService(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 500
     }
 
-    data class Preview(val title: String, val description: String?, val context: String, val image: Image?)
+    /** [image] is shown large below the text, [thumbnail] small beside it. */
+    data class Preview(
+        val title: String,
+        val description: String?,
+        val context: String,
+        val image: Image?,
+        val thumbnail: Image? = null
+    )
 
     sealed interface Image {
         data class Url(val url: String) : Image
@@ -145,7 +155,7 @@ class SlackUnfurlService(
 
         val summary = documentPreviewService.summary(space, target.filePath)
         val image = when (val found = documentPreviewService.image(space, target.filePath, summary)) {
-            is DocumentPreviewService.Image.Bytes -> Image.Upload(found.mimeType, found.bytes)
+            is DocumentPreviewService.Image.Bytes -> Image.Upload(found.mimeType, found.bytes).takeIf(::uploadable)
             is DocumentPreviewService.Image.External -> Image.Url(found.url)
             null -> null
         }
@@ -153,15 +163,19 @@ class SlackUnfurlService(
             title = summary.title ?: baseName(target.filePath),
             description = summary.description,
             context = contextLine(space.name, target.filePath),
-            image = image
+            image = image,
+            thumbnail = if (image == null) spaceIcon(space) else null
         )
     }
 
     private fun spacePreview(target: LinkTarget.SpaceHome, poster: User): Preview? {
         val space = spaceRepository.findByPath(target.spacePath) ?: return null
         if (!permissionService.hasAccess(poster.id!!, space.id!!, poster.role)) return null
-        return Preview(space.name, space.description?.takeIf { it.isNotBlank() }, appName(), null)
+        return Preview(space.name, space.description?.takeIf { it.isNotBlank() }, appName(), null, spaceIcon(space))
     }
+
+    private fun spaceIcon(space: Space): Image =
+        documentPreviewService.icon(space).let { Image.Upload(it.mimeType, it.bytes) }
 
     private fun sharePreview(token: String): Preview? {
         val link = sharedLinkService.findActiveByToken(token) ?: return null
@@ -180,7 +194,12 @@ class SlackUnfurlService(
         } else {
             mapOf("channel" to event.path("channel").asText(), "ts" to event.path("message_ts").asText())
         }
-        val images = previews.associate { (url, preview) -> url to preview.image?.let { imageBlock(token, it, preview.title) } }
+        val images = previews.associate { (url, preview) ->
+            url to preview.image?.let { imageElement(token, it, "Preview of ${preview.title}") }
+        }
+        val thumbnails = previews.associate { (url, preview) ->
+            url to preview.thumbnail?.let { imageElement(token, it, "Icon of ${preview.title}") }
+        }
         val connectPrompt = if (!askToConnect) emptyMap() else {
             val url = slackConnectService.connectPageUrl()
             mapOf(
@@ -192,12 +211,14 @@ class SlackUnfurlService(
         fun unfurl(withImages: Boolean) = slackApi.call(
             token, "chat.unfurl",
             target + connectPrompt + ("unfurls" to objectMapper.writeValueAsString(
-                previews.associate { (url, preview) -> url to mapOf("blocks" to blocks(url, preview, images[url].takeIf { withImages })) }
+                previews.associate { (url, preview) ->
+                    url to mapOf("blocks" to blocks(url, preview, images[url].takeIf { withImages }, thumbnails[url].takeIf { withImages }))
+                }
             ))
         )
 
         var response = unfurl(withImages = true)
-        if (!response.isOk() && images.values.any { it != null }) {
+        if (!response.isOk() && (images.values + thumbnails.values).any { it != null }) {
             // A freshly uploaded file can take a moment before Slack accepts it in a block.
             log.info("Slack refused a link preview with its image ({}), retrying", response.slackError())
             Thread.sleep(retryDelayMs)
@@ -210,19 +231,20 @@ class SlackUnfurlService(
         if (!response.isOk()) log.warn("Slack chat.unfurl failed: {}", response.slackError())
     }
 
-    private fun imageBlock(token: String, image: Image, title: String): Map<String, Any>? {
-        val altText = "Preview of $title".take(MAX_ALT_TEXT)
+    /** Slack's image block and the image element of a section accessory have the same shape. */
+    private fun imageElement(token: String, image: Image, altText: String): Map<String, Any>? {
+        val alt = altText.take(MAX_ALT_TEXT)
         return when (image) {
-            is Image.Url -> mapOf("type" to "image", "image_url" to image.url, "alt_text" to altText)
+            is Image.Url -> mapOf("type" to "image", "image_url" to image.url, "alt_text" to alt)
             is Image.Upload -> uploadedFileId(token, image)?.let {
-                mapOf("type" to "image", "slack_file" to mapOf("id" to it), "alt_text" to altText)
+                mapOf("type" to "image", "slack_file" to mapOf("id" to it), "alt_text" to alt)
             }
         }
     }
 
     private fun uploadedFileId(token: String, image: Image.Upload): String? {
-        val extension = SLACK_FILE_TYPES[image.mimeType] ?: return null // slack_file takes PNG, JPEG and GIF only
-        if (image.bytes.size > MAX_IMAGE_BYTES) return null
+        if (!uploadable(image)) return null
+        val extension = SLACK_FILE_TYPES.getValue(image.mimeType)
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(image.bytes))
         synchronized(uploadedImages) { uploadedImages[hash] }?.let { return it }
 
@@ -255,12 +277,16 @@ class SlackUnfurlService(
 
         fun baseName(filePath: String) = filePath.substringAfterLast('/').substringBeforeLast('.')
 
+        /** `slack_file` takes PNG, JPEG and GIF only. */
+        private fun uploadable(image: Image.Upload) = image.mimeType in SLACK_FILE_TYPES && image.bytes.size <= MAX_IMAGE_BYTES
+
         /** Slack's mrkdwn treats these three as markup; everything else is literal. */
         fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-        fun blocks(url: String, preview: Preview, image: Map<String, Any>?): List<Map<String, Any>> = buildList {
+        fun blocks(url: String, preview: Preview, image: Map<String, Any>?, thumbnail: Map<String, Any>? = null): List<Map<String, Any>> = buildList {
             val heading = "*<${escape(url)}|${escape(preview.title.take(MAX_TITLE))}>*"
-            add(section(listOfNotNull(heading, preview.description?.let(::escape)).joinToString("\n")))
+            val section = section(listOfNotNull(heading, preview.description?.let(::escape)).joinToString("\n"))
+            add(if (thumbnail != null) section + ("accessory" to thumbnail) else section)
             image?.let(::add)
             add(mapOf("type" to "context", "elements" to listOf(mrkdwn(escape(preview.context)))))
         }
