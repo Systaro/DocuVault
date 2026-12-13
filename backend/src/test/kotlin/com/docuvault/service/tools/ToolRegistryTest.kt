@@ -131,6 +131,45 @@ class ToolRegistryTest {
         assertThrows<ToolException> { registry.buildProposal(repoA, "f.md", "kiwi kiwi", "kiwi", "MANGO", "x") }
     }
 
+    // --- preview image reminder ---------------------------------------------------
+
+    private fun written(path: String) =
+        objectMapper.createObjectNode().put("path", path).put("title", "Q3").put("contentHash", "abc")
+
+    private fun createBody(path: String, content: String, autoCommit: Boolean = false) =
+        mapOf("path" to path, "content" to content, "title" to null, "autoCommit" to autoCommit, "commitMessage" to null)
+
+    @Test
+    fun `creating or replacing an HTML page without an og image ends with a reminder`() {
+        `when`(api.listSpaces()).thenReturn(listOf(space(repoA, "Handbook")))
+        `when`(api.createDocument(repoA, createBody("reports/q3.html", "<h1>Q3</h1>", autoCommit = true))).thenReturn(written("reports/q3.html"))
+        `when`(api.updateDocument(repoA, "reports/q3.html", createBody("reports/q3.html", "<h1>Q3</h1>", autoCommit = true) - "path"))
+            .thenReturn(written("reports/q3.html"))
+        val args = objectMapper.createObjectNode()
+            .put("spaceId", repoA).put("path", "reports/q3.html").put("content", "<h1>Q3</h1>").put("auto_commit", true)
+
+        val created = registry.mcpTool("create_document")!!.handler(session(ToolScope.Unrestricted), args)
+        val replaced = registry.mcpTool("update_document")!!.handler(session(ToolScope.Unrestricted), args)
+
+        assertTrue(created.contains("Changes committed and pushed to Git.") && created.endsWith("put its relative path in that tag."), created)
+        assertTrue(replaced.contains("Preview image missing"), replaced)
+    }
+
+    @Test
+    fun `a page with an og image and a Markdown document get no reminder`() {
+        val page = """<head><meta property="og:image" content="q3.preview.jpg"></head><h1>Q3</h1>"""
+        `when`(api.listSpaces()).thenReturn(listOf(space(repoA, "Handbook")))
+        `when`(api.createDocument(repoA, createBody("reports/q3.html", page))).thenReturn(written("reports/q3.html"))
+        `when`(api.createDocument(repoA, createBody("notes.md", "# Notes"))).thenReturn(written("notes.md"))
+
+        val answers = listOf("reports/q3.html" to page, "notes.md" to "# Notes").map { (path, content) ->
+            val args = objectMapper.createObjectNode().put("spaceId", repoA).put("path", path).put("content", content)
+            registry.mcpTool("create_document")!!.handler(session(ToolScope.Unrestricted), args)
+        }
+
+        answers.forEach { assertTrue(it.startsWith("Document created successfully.") && !it.contains("Preview image missing"), it) }
+    }
+
     // --- rename_document ----------------------------------------------------------
 
     private fun space(id: String, name: String, gitlabUrl: String? = null, type: String = "REPOSITORY") =

@@ -2,6 +2,7 @@ package com.docuvault.service.tools
 
 import com.docuvault.service.DocumentPatchService
 import com.docuvault.service.PatchOperation
+import com.docuvault.service.preview.PreviewImageHint
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
@@ -293,11 +294,12 @@ class ToolRegistry(
             val path = a.requiredString("path")
             if (isBinary(path)) throw ToolException("Binary files (images, PDF, Office) need upload_file, which transfers the bytes directly instead of through the conversation.")
             val autoCommit = a.optionalBoolean("auto_commit", false)
+            val content = a.requiredString("content")
             val doc = s.api.createDocument(
                 spaceId,
                 mapOf(
                     "path" to path,
-                    "content" to a.requiredString("content"),
+                    "content" to content,
                     "title" to a.optionalString("title"),
                     "autoCommit" to autoCommit,
                     "commitMessage" to a.optionalString("commit_message")
@@ -305,7 +307,8 @@ class ToolRegistry(
             )
             val docPath = doc.text("path") ?: path
             "Document created successfully.\nPath: $docPath\nTitle: ${doc.text("title")}${s.urlLine(spaceId, docPath)}\nHash: ${doc.text("contentHash")}" +
-                if (autoCommit) "\nChanges committed and pushed to Git." else "\n\nNote: saved to the working copy only. Pass auto_commit=true (here or on a later edit) or push via the UI to publish it to Git."
+                (if (autoCommit) "\nChanges committed and pushed to Git." else "\n\nNote: saved to the working copy only. Pass auto_commit=true (here or on a later edit) or push via the UI to publish it to Git.") +
+                previewImageHint(docPath, content)
         },
 
         ToolDef(
@@ -332,10 +335,11 @@ class ToolRegistry(
                 }
             }
             val autoCommit = a.optionalBoolean("auto_commit", false)
+            val content = a.requiredString("content")
             val doc = s.api.updateDocument(
                 spaceId, path,
                 mapOf(
-                    "content" to a.requiredString("content"),
+                    "content" to content,
                     "title" to a.optionalString("title"),
                     "autoCommit" to autoCommit,
                     "commitMessage" to a.optionalString("commit_message")
@@ -343,7 +347,8 @@ class ToolRegistry(
             )
             val docPath = doc.text("path") ?: path
             "Document updated successfully.\nPath: $docPath\nTitle: ${doc.text("title")}${s.urlLine(spaceId, docPath)}\nNew hash: ${doc.text("contentHash")}" +
-                if (autoCommit) "\nChanges committed and pushed to Git." else ""
+                (if (autoCommit) "\nChanges committed and pushed to Git." else "") +
+                previewImageHint(docPath, content)
         },
 
         ToolDef(
@@ -509,7 +514,7 @@ curl -sS -T "$local" -H "Content-Type: application/octet-stream" "${ticket.text(
 Windows PowerShell (plain "curl" there is an alias for Invoke-WebRequest; curl.exe also works):
 Invoke-WebRequest -Method Put -InFile "$local" -ContentType "application/octet-stream" -Uri "${ticket.text("url")}" | Select-Object -ExpandProperty Content
 
-It answers with JSON (path, name, size, url) once the file is stored and committed to ${ticket.text("path")}. If it answers with an error, read the message: a 404 means the ticket expired or was already used, so call upload_file again."""
+It answers with JSON (path, name, size, url, and a note when something about the file is left to do) once the file is stored and committed to ${ticket.text("path")}. If it answers with an error, read the message: a 404 means the ticket expired or was already used, so call upload_file again."""
         },
 
         ToolDef(
@@ -843,6 +848,9 @@ WORKFLOW: call read_document first, then copy old_text exactly from its content 
         }
         return "\n\nAvailable documentation spaces:\n${lines.joinToString("\n")}\n\nWhen the user asks about any of these projects or related topics, use this tool to find relevant documentation."
     }
+
+    private fun previewImageHint(path: String, content: String) =
+        PreviewImageHint.forDocument(path, content)?.let { "\n\n$it" }.orEmpty()
 
     private fun isBinary(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in BINARY_EXTENSIONS
 

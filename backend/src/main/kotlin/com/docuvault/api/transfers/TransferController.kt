@@ -10,7 +10,9 @@ import com.docuvault.service.TransferKind
 import com.docuvault.service.TransferTicket
 import com.docuvault.service.TransferTicketService
 import com.docuvault.service.git.GitService
+import com.docuvault.service.preview.PreviewImageHint
 import com.docuvault.service.requireSpaceWritable
+import com.fasterxml.jackson.annotation.JsonInclude
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
@@ -112,7 +114,8 @@ class TransferController(
                 path = stored.path,
                 name = stored.name,
                 size = stored.size,
-                url = DocumentLinks.documentUrl(baseUrl, space.getFullPath(), stored.path)
+                url = DocumentLinks.documentUrl(baseUrl, space.getFullPath(), stored.path),
+                note = PreviewImageHint.forUpload(stored.path, bytes)
             )
         )
     }
@@ -160,4 +163,11 @@ data class IssueTransferRequest(
 
 data class IssueTransferResponse(val url: String, val path: String, val expiresInSeconds: Long)
 
-data class UploadResultDto(val path: String, val name: String, val size: Int, val url: String)
+data class UploadResultDto(
+    val path: String,
+    val name: String,
+    val size: Int,
+    val url: String,
+    /** Something left to do about the file, such as a preview image an HTML page lacks. */
+    @JsonInclude(JsonInclude.Include.NON_NULL) val note: String? = null
+)

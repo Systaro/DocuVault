@@ -47,7 +47,9 @@ Put a JPEG next to the document and name it in the page's head:
 
 A screenshot of the rendered page works well: 1200×630 for a screen layout, the
 first page for an A4 layout, saved as a JPEG under 150 KB. AI agents connected
-over MCP are told to do this whenever they create or replace an HTML document.
+over MCP are told to do this whenever they create or replace an HTML document,
+and when one saves or uploads an HTML page without the tag, the answer to that
+write reminds it.
 A base64 `data:` URI works as well, but it travels with every read of the
 document, so a separate file is the better choice.
 

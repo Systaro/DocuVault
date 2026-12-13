@@ -56,6 +56,9 @@ internal object SharePreview {
         return candidates.map { it.trim() }.firstOrNull { it.isNotEmpty() && isRenderable(it) }
     }
 
+    /** Whether an HTML document names an og:image of a type link previews show. */
+    fun namesPreviewImage(html: String): Boolean = metaContent(html, "og:image")?.let(::isRenderable) == true
+
     fun isExternal(src: String) =
         src.startsWith("http://", ignoreCase = true) || src.startsWith("https://", ignoreCase = true)
 

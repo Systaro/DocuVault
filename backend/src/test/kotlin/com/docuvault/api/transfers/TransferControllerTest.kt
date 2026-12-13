@@ -128,6 +128,29 @@ class TransferControllerTest {
     }
 
     @Test
+    fun `an uploaded HTML page without an og image gets a reminder, other files none`() {
+        signIn(canEdit = true)
+        fun upload(path: String, body: ByteArray) = mockMvc.perform(
+            put("/transfers/" + issueUpload(path)).contentType(MediaType.APPLICATION_OCTET_STREAM).content(body)
+        )
+
+        upload("reports/q3.html", "<h1>Q3</h1>".toByteArray())
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.note").value(org.hamcrest.Matchers.startsWith("Preview image missing")))
+        upload("reports/q4.html", """<head><meta property="og:image" content="q4.preview.jpg"></head>""".toByteArray())
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.note").doesNotExist())
+        upload("assets/logo.png", byteArrayOf(1, 2, 3))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.note").doesNotExist())
+    }
+
+    private fun issueUpload(path: String): String =
+        mockMvc.perform(post("/transfers").contentType(MediaType.APPLICATION_JSON).content("""{"spaceId":"${space.id}","path":"$path","kind":"upload"}"""))
+            .andExpect(status().isOk).andReturn()
+            .response.contentAsString.substringAfter("/transfers/").substringBefore('"')
+
+    @Test
     fun `download ticket serves the file as an attachment and only for its own kind`() {
         signIn(canEdit = false)
         val dir = repos.resolve(space.id.toString()).resolve("docs")
