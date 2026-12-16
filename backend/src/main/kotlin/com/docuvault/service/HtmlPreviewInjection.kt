@@ -63,15 +63,16 @@ object HtmlPreviewInjection {
      * change on the document itself, which is what the link does when the file
      * is opened on its own: the browser scrolls to a matching id, and
      * `hashchange` fires for pages that switch tabs or steps by hash and give
-     * their panels no id at all.
+     * their panels no id at all. Image-map areas and SVG links that still write
+     * `xlink:href` are links of the same kind and get the same treatment.
      *
      * Setting the hash it already has does not scroll again, so the target is
-     * scrolled to explicitly as well. `target` is read as an attribute because
-     * on an SVG link the property is an object, not a string. `_top` and
-     * `_parent` count as no target: the frame may not navigate the app, and
-     * WebKit would open the folder URL in a tab of its own.
+     * scrolled to explicitly as well. `href` and `target` are read as
+     * attributes because on an SVG link the properties are objects, not
+     * strings. `_top` and `_parent` count as no target: the frame may not
+     * navigate the app, and WebKit would open the folder URL in a tab of its own.
      */
-    private val ANCHOR_FIX_SCRIPT = """<script>document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;var t=(a.getAttribute('target')||'').toLowerCase();if(t&&t!=='_self'&&t!=='_top'&&t!=='_parent')return;e.preventDefault();var h=a.getAttribute('href');location.hash=h;var id=h.slice(1);try{id=decodeURIComponent(id)}catch(x){}var el=id&&(document.getElementById(id)||document.getElementsByName(id)[0]);if(el)el.scrollIntoView()});</script>"""
+    private val ANCHOR_FIX_SCRIPT = """<script>document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[*|href^="#"],area[href^="#"]');if(!a)return;var t=(a.getAttribute('target')||'').toLowerCase();if(t&&t!=='_self'&&t!=='_top'&&t!=='_parent')return;e.preventDefault();var h=a.getAttribute('href')||a.getAttributeNS('http://www.w3.org/1999/xlink','href');location.hash=h;var id=h.slice(1);try{id=decodeURIComponent(id)}catch(x){}var el=id&&(document.getElementById(id)||document.getElementsByName(id)[0]);if(el)el.scrollIntoView()});</script>"""
 
     /**
      * A link that leaves the document — to another site, or to a page of the
