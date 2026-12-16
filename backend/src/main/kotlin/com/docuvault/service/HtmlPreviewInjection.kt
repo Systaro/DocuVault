@@ -6,8 +6,9 @@ import java.nio.charset.StandardCharsets
 /**
  * The chrome injected into an HTML document before it is handed to a preview
  * iframe: a `<base>` so its relative assets resolve, a fix for in-page anchor
- * links that the `<base>` would otherwise break, and the comment bridge that
- * lets the surrounding app place pins inside the frame.
+ * links that the `<base>` would otherwise break, a new tab for links that leave
+ * the document, and the comment bridge that lets the surrounding app place pins
+ * inside the frame.
  *
  * This lived twice — once in `SpaceFileController`, once in
  * `PublicShareController` — as two hand-maintained copies of ~90 lines of
@@ -23,7 +24,7 @@ object HtmlPreviewInjection {
      */
     fun inject(html: String, baseHref: String): String {
         val baseTag = """<base href="${baseHref.replace("\"", "%22")}">"""
-        val scripts = ANCHOR_FIX_SCRIPT + ANNOTATION_BRIDGE_SCRIPT
+        val scripts = ANCHOR_FIX_SCRIPT + NEW_TAB_LINK_SCRIPT + ANNOTATION_BRIDGE_SCRIPT
 
         val headIndex = html.indexOf("<head>", ignoreCase = true)
         if (headIndex >= 0) {
@@ -62,13 +63,39 @@ object HtmlPreviewInjection {
      * change on the document itself, which is what the link does when the file
      * is opened on its own: the browser scrolls to a matching id, and
      * `hashchange` fires for pages that switch tabs or steps by hash and give
-     * their panels no id at all.
+     * their panels no id at all. Image-map areas and SVG links that still write
+     * `xlink:href` are links of the same kind and get the same treatment.
      *
      * Setting the hash it already has does not scroll again, so the target is
-     * scrolled to explicitly as well. `target` is read as an attribute because
-     * on an SVG link the property is an object, not a string.
+     * scrolled to explicitly as well. `href` and `target` are read as
+     * attributes because on an SVG link the properties are objects, not
+     * strings. `_top` and `_parent` count as no target: the frame may not
+     * navigate the app, and WebKit would open the folder URL in a tab of its own.
      */
-    private val ANCHOR_FIX_SCRIPT = """<script>document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;var t=a.getAttribute('target');if(t&&t!=='_self')return;e.preventDefault();var h=a.getAttribute('href');location.hash=h;var id=h.slice(1);try{id=decodeURIComponent(id)}catch(x){}var el=id&&(document.getElementById(id)||document.getElementsByName(id)[0]);if(el)el.scrollIntoView()});</script>"""
+    private val ANCHOR_FIX_SCRIPT = """<script>document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[*|href^="#"],area[href^="#"]');if(!a)return;var t=(a.getAttribute('target')||'').toLowerCase();if(t&&t!=='_self'&&t!=='_top'&&t!=='_parent')return;e.preventDefault();var h=a.getAttribute('href')||a.getAttributeNS('http://www.w3.org/1999/xlink','href');location.hash=h;var id=h.slice(1);try{id=decodeURIComponent(id)}catch(x){}var el=id&&(document.getElementById(id)||document.getElementsByName(id)[0]);if(el)el.scrollIntoView()});</script>"""
+
+    /**
+     * A link that leaves the document — to another site, or to a page of the
+     * app rather than a file under `/api/` — opens in a new tab. Followed inside
+     * the frame it loads that page into the frame: a site that refuses to be
+     * framed shows an error, one that loads cannot send its login form (the
+     * frame has no allow-forms), and an app page puts a second copy of the app
+     * inside the first. The preview frames allow popups to escape the sandbox,
+     * so the new tab is an ordinary page.
+     *
+     * `_top` and `_parent` count as no target, because the frame may not
+     * navigate the app: Chromium then does nothing and WebKit opens the bare
+     * file in a tab of its own. A link to another file of the space (everything
+     * under `/api/`) with one of them opens in the frame, as without a target.
+     *
+     * Left alone: other links to files of the space, in-page `#` links, a link
+     * that names a target of its own (`_blank` or a window name), and a click a
+     * script of the page has already handled. It listens on `window`, so a
+     * handler the page adds to `document`, even after load, has run before it.
+     * `href` and `target` are read as attributes because on an SVG link the
+     * properties are objects, not strings.
+     */
+    internal val NEW_TAB_LINK_SCRIPT = """<script>window.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a,area');if(!a)return;var h=a.getAttribute('href')||a.getAttributeNS('http://www.w3.org/1999/xlink','href');if(!h)return;var u;try{u=new URL(h,document.baseURI)}catch(x){return}if(u.protocol!=='http:'&&u.protocol!=='https:')return;var t=(a.getAttribute('target')||'').toLowerCase(),up=t==='_top'||t==='_parent';if(u.origin===location.origin&&u.pathname.indexOf('/api/')===0){if(up)a.setAttribute('target','_self');return}if(t&&t!=='_self'&&!up)return;a.setAttribute('target','_blank')});</script>"""
 
     /**
      * The comment bridge. Runs inside the previewed document, which may itself
