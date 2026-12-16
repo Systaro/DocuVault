@@ -551,7 +551,7 @@ interface SheetView {
           } @else if (previewType() === 'html') {
             <div class="html-preview-container annotation-host">
               @if (safePreviewUrl(); as src) {
-                <iframe [src]="src" class="preview-iframe" sandbox="allow-scripts allow-same-origin"></iframe>
+                <iframe [src]="src" class="preview-iframe" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
               }
               <!-- Comments belong to the live page; a historic version has no
                    pins to place and its markup no longer matches theirs. -->

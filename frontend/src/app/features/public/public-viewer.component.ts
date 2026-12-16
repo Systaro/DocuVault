@@ -267,7 +267,7 @@ function rememberHeaderHidden(token: string, hidden: boolean): void {
             <div class="html-container annotation-host">
               <iframe
                 [src]="safeRawUrl()"
-                sandbox="allow-scripts allow-same-origin allow-popups"
+                sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                 class="html-iframe"
                 (load)="followFrameScroll($event)"
               ></iframe>
@@ -348,7 +348,7 @@ function rememberHeaderHidden(token: string, hidden: boolean): void {
             <div class="html-container annotation-host">
               <iframe
                 [src]="safeRawUrl()"
-                sandbox="allow-scripts allow-same-origin allow-popups"
+                sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                 class="html-iframe"
                 (load)="followFrameScroll($event)"
               ></iframe>

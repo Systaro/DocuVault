@@ -57,4 +57,19 @@ class HtmlPreviewInjectionTest {
 
         assertTrue(injected.startsWith("""<base href="/api/spaces/1/files/">"""))
     }
+
+    @Test
+    fun `links that leave the document get their new-tab handler, with or without a head`() {
+        // Without it a link to another site loads inside the preview frame,
+        // where the site cannot log anyone in.
+        val pages = listOf(
+            """<html><head></head><body><a href="https://docs.example.com">Docs</a></body></html>""",
+            """<a href="https://docs.example.com">Docs</a>"""
+        )
+
+        for (html in pages) {
+            val injected = HtmlPreviewInjection.inject(html, "/api/spaces/1/files/")
+            assertEquals(1, injected.split(HtmlPreviewInjection.NEW_TAB_LINK_SCRIPT).size - 1)
+        }
+    }
 }

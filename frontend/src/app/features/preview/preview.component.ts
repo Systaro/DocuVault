@@ -162,7 +162,7 @@ import { DocxViewComponent } from '../../shared/components/docx-view.component';
             </div>
           } @else if (renderMode() === 'html') {
             <div class="html-container annotation-host">
-              <iframe [src]="safeRawUrl()" sandbox="allow-scripts allow-same-origin allow-popups" class="html-iframe"></iframe>
+              <iframe [src]="safeRawUrl()" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" class="html-iframe"></iframe>
               <app-annotation-overlay
                 [spaceId]="spaceId"
                 [filePath]="currentPath()!"
