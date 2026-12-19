@@ -34,4 +34,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /
 
 EXPOSE 8080
 
+# Reports ready once the app answers; compose (service_healthy) and Coolify wait
+# for it. The first start on an empty database also creates the schema, hence
+# the long start period.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=180s --retries=5 \
+  CMD curl -fsS "http://127.0.0.1:${SERVER_PORT:-7030}/api/actuator/health" > /dev/null || exit 1
+
 ENTRYPOINT ["java", "-jar", "app.jar"]

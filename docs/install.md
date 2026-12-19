@@ -6,7 +6,8 @@ Self-hosted DocuVault. ~10 minutes from a fresh server to a running install.
 
 - A Linux server (Ubuntu 22.04+ recommended) with:
   - Docker and `docker compose` v2 installed
-  - Public ports `80` and `443` reachable
+  - Public ports `80` and `443` reachable (or your own reverse proxy, see
+    [Use your own reverse proxy](#use-your-own-reverse-proxy))
   - At least 4 GB RAM, 20 GB free disk
 - A DNS name pointing at the server (e.g. `docuvault.example.com`).
 - An SMTP relay you can send mail through (any provider — Postmark, Sendgrid,
@@ -15,6 +16,9 @@ Self-hosted DocuVault. ~10 minutes from a fresh server to a running install.
 
 No account or registry login is needed: the images are public on
 `ghcr.io/systaro/docuvault`, for `amd64` and `arm64` servers.
+
+On [Coolify](https://coolify.io) you need none of the steps below: paste the
+compose file from [coolify.md](coolify.md).
 
 ## 1. Get the install files
 
@@ -25,10 +29,9 @@ git clone --depth 1 https://github.com/Systaro/DocuVault.git /opt/docuvault
 cd /opt/docuvault
 ```
 
-Only `docker-compose.product.yml`, `.env.example.product`, `deploy.sh`,
-`db/bootstrap.sql` and `nginx-proxy/uploads.conf` are used; nothing is built on
-the server. Run every command
-below from this directory.
+Only `docker-compose.product.yml`, `.env.example.product`, `deploy.sh` and
+`nginx-proxy/uploads.conf` are used; nothing is built on the server. Run every
+command below from this directory.
 
 ## 2. Configure
 
@@ -41,7 +44,6 @@ Fill in every line marked **required** at minimum. Generate strong secrets
 where indicated (`openssl rand -base64 48`). The fields that *must* be set:
 
 - `PUBLIC_HOSTNAME` (e.g. `docuvault.example.com`)
-- `LETSENCRYPT_EMAIL` (gets cert expiry notices)
 - `DB_PASSWORD`, `JWT_SECRET`, `REDIS_PASSWORD`, `MINIO_ROOT_PASSWORD`
 
 Strongly recommended: `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`
@@ -70,10 +72,11 @@ main branch and is not meant for production.
 This will:
 
 1. Pull the images for backend and frontend from `ghcr.io/systaro/docuvault`.
-3. Run `db/bootstrap.sql` against a fresh postgres on first start.
-4. Bring up nginx-proxy + acme-companion, which request a Let's Encrypt cert
+2. Start everything. On an empty database the backend creates the schema
+   itself; on later starts it applies the migrations of the new version.
+3. Bring up nginx-proxy + acme-companion, which request a Let's Encrypt cert
    for `PUBLIC_HOSTNAME` automatically (this can take 30–90 seconds).
-5. Poll the backend health endpoint until it reports OK.
+4. Poll the backend health endpoint until it reports OK.
 
 If the health check fails, `deploy.sh` prints the last 80 lines of backend
 logs and starts the exact images that ran before, even when both versions
@@ -83,6 +86,37 @@ new containers stay up but unhealthy; see *Troubleshooting* below.
 A rollback restores the images, not the database. If the failed version had
 already migrated the schema, restore the postgres dump from the backup folder
 the script prints.
+
+### Use your own reverse proxy
+
+If the server already runs a reverse proxy (Caddy, Traefik, a host nginx),
+leave out the bundled one and keep ports 80 and 443 for yours. In `.env`:
+
+```bash
+BUNDLED_PROXY=false
+FRONTEND_BIND=127.0.0.1:8080
+```
+
+`deploy.sh` then starts neither nginx-proxy nor acme-companion, and the app
+answers on `127.0.0.1:8080`. Point your proxy at that address for every path
+(not only `/api/`), terminate TLS there, and:
+
+- accept request bodies of 200 MB (uploads),
+- pass WebSocket upgrades on `/api/` (live collaboration),
+- keep the original `Host` header and set `X-Forwarded-Proto` (Caddy and
+  Traefik do both by default).
+
+The health check of `deploy.sh` then goes through `PUBLIC_URL`, so the proxy
+must already serve it. Caddy, for example:
+
+```
+docuvault.example.com {
+    reverse_proxy 127.0.0.1:8080
+    request_body {
+        max_size 200MB
+    }
+}
+```
 
 ## 4. Create the administrator (first-time setup)
 

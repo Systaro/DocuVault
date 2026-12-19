@@ -25,7 +25,8 @@
 # Configurable env vars:
 #   COMPOSE_FILE                compose file to use (default: docker-compose.product.yml
 #                               if present, else docker-compose.yml)
-#   HEALTH_URL                  URL to poll after restart (default: http://localhost:7030/api/actuator/health)
+#   HEALTH_URL                  URL to poll after restart (default: through the bundled proxy, or
+#                               PUBLIC_URL with BUNDLED_PROXY=false, or http://localhost:7030 in dev)
 #   HEALTH_TIMEOUT              seconds to wait for health (default: 90)
 #   BACKUP_RETAIN               number of recent backup folders to keep (default: 10)
 #   DOCUVAULT_REGISTRY_HOST     registry to log in to when user and token are set (default: ghcr.io)
@@ -116,6 +117,16 @@ if [ -n "$(env_get DISCORD_BOT_TOKEN)" ] || [ -n "$(env_get MEETING_BOT_DISPATCH
   echo "==> meeting-bot enabled (Discord and/or Teams adapter present in .env)"
 fi
 
+# The bundled reverse proxy (nginx-proxy + acme-companion, profile `proxy`) is
+# on unless .env says BUNDLED_PROXY=false; then your own proxy serves the app.
+BUNDLED_PROXY=true
+if [ "$(env_get BUNDLED_PROXY)" = "false" ]; then
+  BUNDLED_PROXY=false
+  echo "==> bundled proxy off (BUNDLED_PROXY=false in .env)"
+else
+  COMPOSE_PROFILE_ARGS="$COMPOSE_PROFILE_ARGS --profile proxy"
+fi
+
 # Word editing is opt-in the same way: OFFICE_JWT_SECRET switches on the
 # document server. Its image has its own pin (OFFICE_VERSION), so it is not part
 # of the version swap and rollback below; `up -d` fetches it when missing.
@@ -131,10 +142,14 @@ REGISTRY_TOKEN="${DOCUVAULT_REGISTRY_TOKEN:-$(env_get DOCUVAULT_REGISTRY_TOKEN)}
 # HEALTH_URL default depends on whether this is a product install (nginx-proxy
 # on host port 80, backend not directly exposed) or a dev compose (backend
 # bound to host:7030). PUBLIC_HOSTNAME is set in product installs, so we use
-# its presence to pick the right default.
+# its presence to pick the right default. Behind your own proxy the check goes
+# through the public URL, the way users reach the app.
 PUBLIC_HOSTNAME_FROM_ENV="$(env_get PUBLIC_HOSTNAME)"
 if [ -z "${HEALTH_URL:-}" ]; then
-  if [ -n "$PUBLIC_HOSTNAME_FROM_ENV" ]; then
+  if [ -n "$PUBLIC_HOSTNAME_FROM_ENV" ] && ! $BUNDLED_PROXY; then
+    PUBLIC_URL_FROM_ENV="$(env_get PUBLIC_URL)"
+    HEALTH_URL="${PUBLIC_URL_FROM_ENV:-https://$PUBLIC_HOSTNAME_FROM_ENV}/api/actuator/health"
+  elif [ -n "$PUBLIC_HOSTNAME_FROM_ENV" ]; then
     HEALTH_URL="http://localhost/api/actuator/health"
     HEALTH_HOST_HEADER="${HEALTH_HOST_HEADER:-$PUBLIC_HOSTNAME_FROM_ENV}"
   else

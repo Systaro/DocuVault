@@ -17,24 +17,23 @@
 # in .env to pull them from another registry instead.
 #
 # TLS:
-#   nginx-proxy + acme-companion handle automatic Let's Encrypt certs based
-#   on the frontend's VIRTUAL_HOST / LETSENCRYPT_HOST labels. If you have
-#   your own reverse proxy (Caddy, Traefik, etc.), comment out the
-#   nginx-proxy and acme-companion services and expose the frontend port
-#   directly via a `ports:` mapping on the frontend service. Your proxy must
-#   then accept request bodies of 200 MB, as nginx-proxy/uploads.conf does.
+#   nginx-proxy + acme-companion (compose profile `proxy`, which deploy.sh
+#   turns on) handle automatic Let's Encrypt certs based on the frontend's
+#   VIRTUAL_HOST / LETSENCRYPT_HOST labels. With your own reverse proxy
+#   (Caddy, Traefik, etc.) set BUNDLED_PROXY=false and FRONTEND_BIND in .env
+#   and point the proxy at that address. It must accept request bodies of
+#   200 MB, as nginx-proxy/uploads.conf does. See docs/install.md.
 #
-# Fresh-install schema bootstrap:
-#   db/bootstrap.sql is mounted into postgres' init dir and runs ONCE on
-#   first start (when the data volume is empty). On subsequent starts it
-#   is ignored. Do NOT change it after first install — schema changes
-#   come via image upgrades.
+# Schema: the backend creates it on an empty database and migrates it on
+# every upgrade; nothing from this repository is mounted into postgres.
 
 services:
   nginx-proxy:
     image: nginxproxy/nginx-proxy
     container_name: docuvault-nginx-proxy
     restart: unless-stopped
+    profiles:
+      - proxy
     ports:
       - "80:80"
       - "443:443"
@@ -50,8 +49,11 @@ services:
     image: nginxproxy/acme-companion
     container_name: docuvault-acme
     restart: unless-stopped
+    profiles:
+      - proxy
     environment:
-      DEFAULT_EMAIL: ${LETSENCRYPT_EMAIL:?LETSENCRYPT_EMAIL is required (used for Let's Encrypt expiry notices)}
+      # Optional: Let's Encrypt accounts work without one.
+      DEFAULT_EMAIL: ${LETSENCRYPT_EMAIL:-}
       NGINX_PROXY_CONTAINER: docuvault-nginx-proxy
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -72,7 +74,6 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./db/bootstrap.sql:/docker-entrypoint-initdb.d/00-bootstrap.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
       interval: 10s
@@ -93,7 +94,8 @@ services:
       retries: 5
 
   minio:
-    image: registry.git.systaro.de/systaro-public/container-mirror/minio:RELEASE.2025-09-07T16-13-09Z
+    # MinIO publishes no images any more; Coolify builds them from the release source.
+    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z
     container_name: docuvault-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -161,9 +163,12 @@ services:
       VIRTUAL_HOST: ${PUBLIC_HOSTNAME:?PUBLIC_HOSTNAME is required (e.g. docuvault.example.com)}
       VIRTUAL_PORT: 80
       LETSENCRYPT_HOST: ${PUBLIC_HOSTNAME}
-      LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL}
-    expose:
-      - "80"
+      LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:-}
+    # Where your own reverse proxy reaches the app (BUNDLED_PROXY=false), e.g.
+    # FRONTEND_BIND=127.0.0.1:8080. The default, a random port on loopback,
+    # keeps it unreachable from outside while the bundled proxy serves it.
+    ports:
+      - "${FRONTEND_BIND:-127.0.0.1:}:80"
     depends_on:
       - backend
 

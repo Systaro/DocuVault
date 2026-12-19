@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Regenerates db/bootstrap.sql, the schema a fresh database starts from.
+# Regenerates backend/src/main/resources/db/bootstrap.sql, the schema a fresh
+# database starts from. The backend runs it on a database without tables
+# (SchemaBootstrap) before Flyway, so it ships inside the jar.
 #
 # Flyway baselines a database that already has tables at `baseline-version`
 # (application.yml) and from then on applies only newer migrations. So the
@@ -36,5 +38,5 @@ BASELINE="$(sed -nE 's/^ *baseline-version: *([0-9]+).*/\1/p' "$RESOURCES/applic
       -e 's/ADD COLUMN (IF NOT EXISTS )?/ADD COLUMN IF NOT EXISTS /g' \
       "$f"
   done
-} > db/bootstrap.sql
-echo "==> db/bootstrap.sql regenerated (init.sql + V001..V$BASELINE)"
+} > "$RESOURCES/db/bootstrap.sql"
+echo "==> $RESOURCES/db/bootstrap.sql regenerated (init.sql + V001..V$BASELINE)"

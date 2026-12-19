@@ -81,7 +81,7 @@ The images are public on `ghcr.io/systaro/docuvault` for amd64 and arm64, signed
 
 Then visit `https://<your-hostname>` in a browser. The first-time setup wizard walks you through creating the admin account.
 
-Full install and upgrade documentation: [docs/install.md](docs/install.md).
+Full install and upgrade documentation: [docs/install.md](docs/install.md). Already run your own reverse proxy? Set `BUNDLED_PROXY=false` (see the install guide). On [Coolify](https://coolify.io), paste the compose file from [docs/coolify.md](docs/coolify.md) instead.
 
 ## Whitelabeling
 

@@ -21,8 +21,9 @@ spring:
     # baseline-on-migrate=true + baseline-version=13 means existing installs
     # (which already have V001..V013 applied via bootstrap.sql or by hand)
     # get their flyway_schema_history table seeded at V013 on first boot —
-    # so only V014+ runs against them. Fresh installs apply bootstrap.sql
-    # first (which contains everything up to V013), then Flyway baselines.
+    # so only V014+ runs against them. On an empty database the backend runs
+    # db/bootstrap.sql first (everything up to V013, see SchemaBootstrap),
+    # then Flyway baselines.
     enabled: true
     baseline-on-migrate: true
     baseline-version: 13

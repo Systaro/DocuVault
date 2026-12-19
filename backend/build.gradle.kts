@@ -86,7 +86,13 @@ dependencies {
     // Testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.security:spring-security-test")
+    // Real Postgres (pgvector image) for the schema bootstrap tests.
+    testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.testcontainers:postgresql")
 }
+
+// Boot 3.2's Testcontainers 1.19 speaks a Docker API that Docker Engine 29 no longer accepts.
+extra["testcontainers.version"] = "1.21.4"
 
 tasks.withType<KotlinCompile> {
     kotlinOptions {
